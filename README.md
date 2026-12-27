@@ -6,6 +6,10 @@ A self-hostable helpdesk: tickets, email-to-ticket, an agent workspace, a kanban
 
 Status: preparing the first release (0.1.0). See the [changelog](CHANGELOG.md).
 
+## Coming next
+
+- Tools to export and delete a person's data (POPIA and similar laws), planned for 0.1.1. There is no built-in way to do this yet, so such requests have to be handled by hand.
+
 ## Layout
 
 | Folder   | What it is                                          |
