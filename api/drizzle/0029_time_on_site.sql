@@ -1,0 +1,1 @@
+ALTER TABLE "time_entries" ADD COLUMN "on_site" boolean DEFAULT false NOT NULL;

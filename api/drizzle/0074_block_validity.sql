@@ -1,0 +1,2 @@
+ALTER TABLE "company_agreements" ADD COLUMN "block_validity_months" integer DEFAULT 1;--> statement-breakpoint
+ALTER TABLE "company_agreements" ADD CONSTRAINT "company_agreements_validity" CHECK ("company_agreements"."block_validity_months" IS NULL OR "company_agreements"."block_validity_months" BETWEEN 1 AND 60);

@@ -1,0 +1,4 @@
+ALTER TABLE "messages" ADD COLUMN "merged_from_id" uuid;--> statement-breakpoint
+ALTER TABLE "tickets" ADD COLUMN "merged_into_id" uuid;--> statement-breakpoint
+ALTER TABLE "messages" ADD CONSTRAINT "messages_merged_from_fk" FOREIGN KEY ("organisation_id","merged_from_id") REFERENCES "public"."work_items"("organisation_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "tickets" ADD CONSTRAINT "tickets_merged_into_fk" FOREIGN KEY ("organisation_id","merged_into_id") REFERENCES "public"."work_items"("organisation_id","id") ON DELETE no action ON UPDATE no action;

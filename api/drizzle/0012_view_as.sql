@@ -1,0 +1,2 @@
+ALTER TABLE "sessions" ADD COLUMN "view_as_user_id" uuid;--> statement-breakpoint
+ALTER TABLE "sessions" ADD CONSTRAINT "sessions_view_as_user_fk" FOREIGN KEY ("organisation_id","view_as_user_id") REFERENCES "public"."users"("organisation_id","id") ON DELETE no action ON UPDATE no action;

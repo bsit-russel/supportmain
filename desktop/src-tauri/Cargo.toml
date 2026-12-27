@@ -1,0 +1,53 @@
+[package]
+name = "supportmain-desktop"
+version = "0.1.0"
+description = "SupportMain desktop app"
+authors = ["Byte Size IT"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "supportmain_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-opener = { version = "2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+user-idle = { version = "0.6.0", default-features = false, features = ["dbus", "x11"] }
+reqwest = { version = "0.12", default-features = false, features = ["default-tls", "json"] }
+tauri-plugin-autostart = "2"
+# Native TLS (Windows Schannel, OpenSSL on Linux), like the rest of the app: no C code to cross-build.
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
+# The device token: Windows Credential Manager, or the Linux keyring (Secret Service).
+keyring = { version = "3", default-features = false, features = ["windows-native", "sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Exact idle time: GNOME's idle monitor over D-Bus, and XScreenSaver on X11.
+dbus = "0.9"
+x11 = { version = "2.21", features = ["xlib", "xss"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Power",
+  "Win32_System_SystemServices",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

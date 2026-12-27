@@ -1,0 +1,2 @@
+ALTER TABLE "mail_outbox" ADD COLUMN "bcc_addresses" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "messages" ADD COLUMN "bcc_addresses" text[] DEFAULT '{}'::text[] NOT NULL;

@@ -1,0 +1,3 @@
+ALTER TABLE "company_agreements" ADD COLUMN "monthly_minutes" integer;--> statement-breakpoint
+ALTER TABLE "company_agreements" ADD COLUMN "monthly_from" date;--> statement-breakpoint
+ALTER TABLE "company_agreements" ADD CONSTRAINT "company_agreements_monthly" CHECK (("company_agreements"."monthly_minutes" IS NULL AND "company_agreements"."monthly_from" IS NULL) OR ("company_agreements"."monthly_minutes" BETWEEN 1 AND 600000 AND "company_agreements"."monthly_from" IS NOT NULL));

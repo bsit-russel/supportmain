@@ -1,0 +1,2 @@
+ALTER TABLE "personal_tasks" ADD COLUMN "due_time" time;--> statement-breakpoint
+ALTER TABLE "personal_tasks" ADD CONSTRAINT "personal_tasks_due_time" CHECK ("personal_tasks"."due_time" IS NULL OR "personal_tasks"."due_date" IS NOT NULL);

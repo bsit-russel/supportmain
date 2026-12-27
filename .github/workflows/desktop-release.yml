@@ -1,0 +1,190 @@
+name: Desktop release
+
+# Builds the desktop app on GitHub's own machines when a release tagged desktop-vX.Y.Z is
+# published: the Windows installer and the Linux AppImage, signed
+# with the update key held in the `desktop-release` environment (see "Releasing" in
+# desktop/README.md), attached to that release, plus the update list (latest.json) on the fixed
+# `desktop-latest` release that the installed apps read. Server releases (vX.Y.Z) are separate
+# and never touch this. "Run workflow" makes an unsigned test build and publishes nothing.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds with no environment and no private key: only the public half goes into the app.
+  build:
+    # A pre-release is for trying the build: it must never reach the installed apps.
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'desktop-v') && !github.event.release.prerelease)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      SUPPORTMAIN_UPDATER_PUBKEY: ${{ github.event_name == 'release' && vars.UPDATER_PUBKEY || '' }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag must be on main
+        if: github.event_name == 'release'
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD || {
+            echo "$TAG is not on main. Release from a commit that has been merged." >&2
+            exit 1
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: The tag must match the app's version
+        id: version
+        run: |
+          conf="$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
+          crate="$(sed -n 's/^version = "\(.*\)"/\1/p' desktop/src-tauri/Cargo.toml | head -1)"
+          version="$conf"
+          if [ -n "$TAG" ]; then version="${TAG#desktop-v}"; fi
+          if [ "$version" != "$conf" ] || [ "$version" != "$crate" ]; then
+            echo "Tag says $version, tauri.conf.json says $conf, Cargo.toml says $crate. Make them agree, then publish the release again." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: The public key must be set
+        if: github.event_name == 'release'
+        run: |
+          if [ -z "$SUPPORTMAIN_UPDATER_PUBKEY" ]; then
+            echo "Add the repository variable UPDATER_PUBKEY. See Releasing in desktop/README.md." >&2
+            exit 1
+          fi
+      - run: desktop/scripts/setup-runner.sh
+      - run: npm ci
+        working-directory: desktop
+      - name: Tests
+        run: |
+          npm test
+          cd src-tauri && cargo test --lib
+        working-directory: desktop
+      - run: desktop/scripts/build.sh linux
+      - run: desktop/scripts/build.sh windows
+      - name: Gather the installers
+        run: |
+          mkdir built
+          cp desktop/src-tauri/target/release/bundle/appimage/*.AppImage built/
+          cp desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe built/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build
+          if-no-files-found: error
+          path: built
+
+  # "Run workflow" only: tries the signing step with a key made for this run and thrown away.
+  try-signing:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build
+          path: built
+      - name: Sign with a throwaway key
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd desktop && CI=true npx --no-install tauri signer generate -p throwaway -w "$RUNNER_TEMP/try.key" > /dev/null)
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/try.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway \
+            SUPPORTMAIN_UPDATER_PUBKEY="$(cat "$RUNNER_TEMP/try.key.pub")" \
+            desktop/scripts/sign.sh "$VERSION" built/*.AppImage built/*-setup.exe
+
+  # The only job that sees the private key. It runs nothing but the signing tool and gh.
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Holds the update key. Set it up with a required reviewer, so every release waits for a click.
+    environment: desktop-release
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-publish
+      cancel-in-progress: false
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+      BUILT: built
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build
+          path: built
+      - name: Sign the installers and check the signatures
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATER_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_KEY_PASSWORD }}
+          SUPPORTMAIN_UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+        run: desktop/scripts/sign.sh "$VERSION" "built/SupportMain_${VERSION}_amd64.AppImage" "built/SupportMain_${VERSION}_x64-setup.exe"
+      - name: Collect the files and write latest.json
+        env:
+          NOTES: ${{ github.event.release.body }}
+        run: |
+          out="$RUNNER_TEMP/desktop-release"
+          rm -rf "$out"
+          mkdir -p "$out"
+          win="SupportMain_${VERSION}_x64-setup.exe"
+          lin="SupportMain_${VERSION}_amd64.AppImage"
+          cp "$BUILT/$win" "$BUILT/$win.sig" "$BUILT/$lin" "$BUILT/$lin.sig" "$out/"
+          printf '%s' "$NOTES" > "$out/notes.txt"
+          node desktop/scripts/latest-json.mjs \
+            --version "$VERSION" --notes-file "$out/notes.txt" \
+            --base-url "https://github.com/$GH_REPO/releases/download/$TAG" \
+            --windows-file "$win" --windows-sig "$out/$win.sig" \
+            --linux-file "$lin" --linux-sig "$out/$lin.sig" > "$out/latest.json"
+          rm "$out/notes.txt"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+      - name: Attach the installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$OUT/SupportMain_${VERSION}_x64-setup.exe" "$OUT/SupportMain_${VERSION}_amd64.AppImage" --clobber
+      - name: Point the installed apps at it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Never go backwards: running an old release's job again must not put an older
+          # version back in the list.
+          current="$(gh release download desktop-latest -p latest.json -O - 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version" 2>/dev/null || true)"
+          if [ -n "$current" ] && node -e "
+            const parse = (v) => v.split('.').map(Number);
+            const [a, b] = [parse(process.argv[1]), parse(process.argv[2])];
+            process.exit((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0 ? 0 : 1);
+          " "$current" "$VERSION"; then
+            echo "The update list already says $current, newer than $VERSION. Leaving it alone." >&2
+            exit 1
+          fi
+          # Only now, with the installers in place, so an app never sees a version it can't download.
+          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --title "Desktop update list" --notes "Read by installed SupportMain desktop apps to find the newest version. Don't delete." --target main --prerelease
+          gh release upload desktop-latest "$OUT/latest.json" --clobber

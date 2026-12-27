@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+coverage
+.astro
+pnpm-lock.yaml
+handover
+docs
+desktop/node_modules
+desktop/package-lock.json
+desktop/src-tauri/target
+desktop/src-tauri/gen

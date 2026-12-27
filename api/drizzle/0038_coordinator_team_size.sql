@@ -1,0 +1,2 @@
+ALTER TABLE "organisations" ADD COLUMN "coordinator_team_size" integer DEFAULT 10 NOT NULL;--> statement-breakpoint
+ALTER TABLE "organisations" ADD CONSTRAINT "organisations_coordinator_team_size" CHECK ("organisations"."coordinator_team_size" BETWEEN 1 AND 1000);

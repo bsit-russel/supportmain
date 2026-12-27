@@ -1,0 +1,68 @@
+name: CI
+
+# Checks run on GitHub's own machines, pull requests from forks included.
+# A branch is checked once, when its pull request is open or updated; pushes are checked only
+# on main, so a push and its pull request never run the same checks twice. A newer push to
+# the same branch cancels the older run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        # A free port on the runner, so nothing else on it can clash.
+        ports:
+          - 5432
+        # The database lives in memory: it is thrown away after the run.
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
+          --health-cmd "pg_isready -U test" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    steps:
+      - run: echo "TEST_DATABASE_URL=postgres://test:test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
+      # The backup tests need PostgreSQL's dump tools: borrow them from the database image.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/pg"
+          for tool in pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec docker run --rm -i -e PGPASSWORD --network host -v /tmp:/tmp postgres:17-alpine %s "$@"\n' "$tool" > "$RUNNER_TEMP/pg/$tool"
+            chmod +x "$RUNNER_TEMP/pg/$tool"
+          done
+          echo "PG_DUMP=$RUNNER_TEMP/pg/pg_dump" >> "$GITHUB_ENV"
+          echo "PG_RESTORE=$RUNNER_TEMP/pg/pg_restore" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      # The main flows in a real browser. It runs in Playwright's own image, so the runner
+      # needs no browser or system libraries installed.
+      - name: End-to-end tests
+        run: |
+          docker rm -f sm-e2e >/dev/null 2>&1 || true
+          docker run --rm --init --name sm-e2e --network host --ipc host --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e CI=true -e TEST_DATABASE_URL \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE/e2e" \
+            mcr.microsoft.com/playwright:v1.63.0-noble node_modules/.bin/playwright test

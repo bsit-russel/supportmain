@@ -1,0 +1,43 @@
+# Caddy routes each address to the right container. The three addresses come
+# from environment variables (see .env.example).
+#
+# Certificates: CADDY_TLS_MODE=internal uses Caddy's own certificates (for a
+# server that cannot be reached from the internet yet; browsers show a
+# warning). CADDY_TLS_MODE=acme gets real certificates automatically from
+# Let's Encrypt, which needs the three names to point at this server in DNS
+# and ports 80 and 443 to be open to the internet.
+
+# The admin socket lets the API apply the setup wizard's site and certificate settings
+# without a restart. It is a unix socket on a volume that only the API and this proxy mount,
+# so no network address exists for anything else to reach.
+{
+	persist_config off
+	admin unix//run/caddy-admin/admin.sock|0666
+}
+
+# The agent desk: the web app, with the API under /api
+{$DESK_HOST} {
+	import /etc/caddy/tls-{$CADDY_TLS_MODE}.conf
+
+	handle_path /api/* {
+		reverse_proxy api:3000
+	}
+
+	handle {
+		reverse_proxy web:8080
+	}
+}
+
+# The customer portal (built in Phase 4)
+{$PORTAL_HOST} {
+	import /etc/caddy/tls-{$CADDY_TLS_MODE}.conf
+
+	respond "The customer portal is coming in a later phase." 200
+}
+
+# The knowledge base (built in Phase 4)
+{$KB_HOST} {
+	import /etc/caddy/tls-{$CADDY_TLS_MODE}.conf
+
+	respond "The knowledge base is coming in a later phase." 200
+}

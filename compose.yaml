@@ -1,0 +1,216 @@
+# Start everything with: docker compose up -d --build
+# Settings come from the .env file next to this one (see .env.example).
+name: supportmain
+
+# Each service keeps at most 30 MB of logs (three 10 MB files), so logs can't fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+
+services:
+  db:
+    logging: *logging
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Virus scanner for attachments (ClamAV). It needs about 1.5 GB of memory and downloads its
+  # virus signatures on first start, which can take a few minutes; until it is ready, files are
+  # kept locked and rescanned every minute. Leave CLAMAV_HOST empty in .env to switch scanning off.
+  clamav:
+    logging: *logging
+    image: clamav/clamav:1.4
+    restart: unless-stopped
+    environment:
+      # The largest file clamd will take in one go: the same as the attachment limit.
+      CLAMD_CONF_StreamMaxLength: ${MAX_ATTACHMENT_MB:-25}M
+      CLAMD_CONF_MaxFileSize: ${MAX_ATTACHMENT_MB:-25}M
+    volumes:
+      - clam-db:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', 'clamdcheck.sh']
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+
+  # One-off step: applies database migrations, then exits.
+  migrate:
+    logging: *logging
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: supportmain-api
+    restart: 'no'
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ['node', 'dist/db/migrate.js']
+    environment:
+      # Owner connection: used only here, to change the database structure.
+      DATABASE_ADMIN_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+
+  api:
+    logging: *logging
+    image: supportmain-api
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment: &app-env
+      NODE_ENV: production
+      API_PORT: 3000
+      APP_TIME_ZONE: ${APP_TIME_ZONE:-Africa/Johannesburg}
+      DESK_HOST: ${DESK_HOST:?Set DESK_HOST in .env}
+      PORTAL_HOST: ${PORTAL_HOST:?Set PORTAL_HOST in .env}
+      KB_HOST: ${KB_HOST:?Set KB_HOST in .env}
+      ENABLE_IMAPS_LOGIN: ${ENABLE_IMAPS_LOGIN:-false}
+      ENABLE_POP3S_LOGIN: ${ENABLE_POP3S_LOGIN:-false}
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-480}
+      SESSION_MAX_HOURS: ${SESSION_MAX_HOURS:-168}
+      SIGN_IN_MAX_ATTEMPTS: ${SIGN_IN_MAX_ATTEMPTS:-5}
+      SIGN_IN_LOCKOUT_MINUTES: ${SIGN_IN_LOCKOUT_MINUTES:-15}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Set MFA_ENCRYPTION_KEY in .env}
+      # Microsoft 365 app: sign-in and mail from the support mailbox (docs/entra-setup.md)
+      MS_TENANT_ID: ${MS_TENANT_ID:-}
+      MS_CLIENT_ID: ${MS_CLIENT_ID:-}
+      MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      # Web push (alerts with the browser closed): both keys, or neither (see .env.example)
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Attachments (ticket files) are kept on the files volume.
+      FILES_DIR: /data/files
+      # Backups being downloaded wait here.
+      DOWNLOADS_DIR: /data/downloads
+      # The setup wizard applies site settings to the web server and hands it an uploaded certificate.
+      CADDY_ADMIN_SOCKET: /run/caddy-admin/admin.sock
+      CERTS_DIR: /data/certs
+      CERTS_PROXY_DIR: /certs
+      UPDATER_DIR: /updater
+      UPDATE_REPO: ${UPDATE_REPO:-bsit-russel/supportmain}
+      UPDATE_CHECK: ${UPDATE_CHECK:-true}
+      MAX_ATTACHMENT_MB: ${MAX_ATTACHMENT_MB:-25}
+      CLAMAV_HOST: ${CLAMAV_HOST-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      # The API connects as the limited app user, which row-level security applies to.
+      DATABASE_URL: postgres://supportmain_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB}
+    volumes:
+      - files:/data/files
+      - downloads:/data/downloads
+      - certs:/data/certs
+      - caddy-admin:/run/caddy-admin
+      # Software updates: the API leaves a request here and the host's update service answers.
+      - ./updater/in:/updater/in
+      - ./updater/out:/updater/out:ro
+
+  # Background worker: runs queued jobs (pg-boss) in its own process, as the same limited
+  # database user as the API.
+  worker:
+    logging: *logging
+    image: supportmain-api
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ['node', 'dist/worker.js']
+    stop_grace_period: 30s
+    environment: *app-env
+
+  # Backups and restores (Settings, Admin, Backups). It runs as root and connects as the
+  # database owner, because a backup reads everything and a restore replaces it. No port.
+  backup:
+    logging: *logging
+    image: supportmain-api
+    restart: unless-stopped
+    user: root
+    # Not after "migrate": it must be able to restore, or finish a restore, when the database
+    # is what is broken.
+    depends_on:
+      db:
+        condition: service_healthy
+    # A restore that is switching over is allowed to finish before the container stops.
+    stop_grace_period: 10m
+    command: ['node', 'dist/backup/runner.js']
+    environment:
+      NODE_ENV: production
+      APP_TIME_ZONE: ${APP_TIME_ZONE:-Africa/Johannesburg}
+      DATABASE_ADMIN_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Set MFA_ENCRYPTION_KEY in .env}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      FILES_DIR: /data/files
+      BACKUP_DIR: /data/backups
+      DOWNLOADS_DIR: /data/downloads
+      BACKUP_MOUNT_ROOT: /mnt
+    volumes:
+      - files:/data/files
+      - downloads:/data/downloads
+      - ./backups:/data/backups
+      # Drives and shares mounted under /mnt on the server, including ones mounted later.
+      - type: bind
+        source: /mnt
+        target: /mnt
+        bind:
+          propagation: rslave
+          create_host_path: true
+
+  web:
+    logging: *logging
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+
+  caddy:
+    logging: *logging
+    build:
+      context: deploy/caddy
+    image: supportmain-caddy
+    restart: unless-stopped
+    # Starts from the config the setup wizard last applied (/certs/Caddyfile), else the Caddyfile.
+    # To go back to the Caddyfile and .env: docker compose exec api rm /data/certs/Caddyfile, then restart caddy.
+    entrypoint: ['/usr/local/bin/sm-entrypoint.sh']
+    depends_on:
+      - api
+      - web
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      DESK_HOST: ${DESK_HOST:?Set DESK_HOST in .env}
+      PORTAL_HOST: ${PORTAL_HOST:?Set PORTAL_HOST in .env}
+      KB_HOST: ${KB_HOST:?Set KB_HOST in .env}
+      CADDY_TLS_MODE: ${CADDY_TLS_MODE:-internal}
+    volumes:
+      - ./deploy/caddy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+      # Certificates uploaded in the setup wizard (the API writes them, the proxy only reads).
+      - certs:/certs:ro
+      # The admin socket, shared with the API only.
+      - caddy-admin:/run/caddy-admin
+
+volumes:
+  db-data:
+  files:
+  downloads:
+  clam-db:
+  caddy-data:
+  caddy-config:
+  certs:
+  caddy-admin:

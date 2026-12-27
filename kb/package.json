@@ -1,0 +1,12 @@
+{
+  "name": "@supportmain/kb",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Byte Size IT (https://byte-size.co.za)",
+  "scripts": {
+    "build": "echo 'kb is a placeholder until Phase 4'",
+    "typecheck": "echo 'kb is a placeholder until Phase 4'",
+    "test": "echo 'kb is a placeholder until Phase 4'"
+  }
+}

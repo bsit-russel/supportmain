@@ -1,0 +1,314 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/* Dark mode follows the .dark class on <html>, set from the device setting or the user's choice. */
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.625rem;
+  --background: var(--theme-light-background, oklch(0.985 0 0));
+  --foreground: oklch(0.145 0 0);
+  --card: var(--theme-light-card, oklch(1 0 0));
+  --card-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: var(--theme-light-secondary, oklch(0.97 0 0));
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: var(--theme-light-muted, oklch(0.97 0 0));
+  --muted-foreground: oklch(0.48 0 0);
+  --accent: var(--theme-light-accent, oklch(0.97 0 0));
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: var(--theme-light-border, oklch(0.922 0 0));
+  --input: var(--theme-light-input, oklch(0.922 0 0));
+  --ring: oklch(0.708 0 0);
+  /* Form controls (text boxes, drop-downs, pickers and their pop-up lists, the reply box). */
+  --field: oklch(1 0 0);
+  --field-border: var(--input);
+  --scrollbar-thumb: var(--color-teal-700, #0f766e); /* the Save button's colour (the accent) */
+}
+
+.dark {
+  --background: var(--theme-dark-background, oklch(0.145 0 0));
+  --foreground: oklch(0.985 0 0);
+  --card: var(--theme-dark-card, oklch(0.205 0 0));
+  --card-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: var(--theme-dark-secondary, oklch(0.269 0 0));
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: var(--theme-dark-muted, oklch(0.269 0 0));
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: var(--theme-dark-accent, oklch(0.269 0 0));
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: var(--theme-dark-border, oklch(1 0 0 / 10%));
+  --input: var(--theme-dark-input, oklch(1 0 0 / 15%));
+  --ring: oklch(0.556 0 0);
+  /* Pure black fields with a thin, lighter border, on the dark grey page and cards. */
+  --field: #000;
+  --field-border: oklch(1 0 0 / 24%);
+  --scrollbar-thumb: var(--color-teal-600, #0d9488); /* a little lighter so it shows on dark grey */
+  color-scheme: dark;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-field: var(--field);
+  --color-field-border: var(--field-border);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+/* Organogram: boxes joined by lines, top-down. Each list is a level of the tree. */
+.organogram ul {
+  display: flex;
+  justify-content: center;
+  padding-top: 1.25rem;
+  position: relative;
+}
+.organogram li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1.25rem 0.5rem 0;
+}
+.organogram li::before,
+.organogram li::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 50%;
+  width: 50%;
+  height: 1.25rem;
+  border-top: 1px solid var(--color-muted-foreground);
+}
+.organogram li::after {
+  right: auto;
+  left: 50%;
+  border-left: 1px solid var(--color-muted-foreground);
+}
+.organogram li:only-child::before {
+  display: none;
+}
+.organogram li:only-child::after {
+  border-top: none;
+}
+.organogram li:first-child::before,
+.organogram li:last-child::after {
+  border-top: none;
+}
+.organogram li:last-child:not(:only-child)::before {
+  border-right: 1px solid var(--color-muted-foreground);
+}
+.organogram ul ul::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 1.25rem;
+  border-left: 1px solid var(--color-muted-foreground);
+}
+.organogram > ul {
+  padding-top: 0;
+}
+.organogram > ul > li {
+  padding-top: 0;
+}
+.organogram > ul > li::before,
+.organogram > ul > li::after {
+  display: none;
+}
+
+/* The notification bell swinging when something new arrives. */
+@keyframes bell-ring {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  15% {
+    transform: rotate(18deg);
+  }
+  30% {
+    transform: rotate(-16deg);
+  }
+  45% {
+    transform: rotate(12deg);
+  }
+  60% {
+    transform: rotate(-8deg);
+  }
+  75% {
+    transform: rotate(4deg);
+  }
+}
+
+/*
+ * Form controls: one shared look from --field and --field-border. The fill is the same in both
+ * modes (white in light, black in dark), so chosen card and page colours never tint a field.
+ * Plain rules (not in a layer) so they beat the per-component colours;
+ * in dark mode the border follows too, and focus and invalid borders are put back. Notes keep
+ * their amber box and unstyled inputs inside a styled wrapper stay see-through.
+ */
+html
+  :is(input, select, textarea):not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='file'],
+    [type='color'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image'],
+    [class~='bg-transparent'],
+    [class*='bg-amber']
+  ),
+.field-surface {
+  background-color: var(--field);
+}
+.dark
+  :is(input, select, textarea):not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='file'],
+    [type='color'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image'],
+    [class~='bg-transparent'],
+    [class*='bg-amber']
+  ),
+.dark .field-surface {
+  border-color: var(--field-border);
+}
+.dark
+  :is(input, select, textarea):not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='file'],
+    [type='color'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image'],
+    [class~='bg-transparent'],
+    [class*='bg-amber']
+  ):focus-visible,
+.dark .field-focus:focus-within {
+  border-color: var(--ring);
+}
+.dark :is(input, select, textarea)[aria-invalid='true'],
+.dark :is(input, select, textarea)[aria-invalid='true']:focus-visible,
+.dark .field-surface.border-destructive {
+  border-color: var(--destructive);
+}
+.dark option {
+  background-color: var(--field);
+  color: var(--foreground);
+}
+
+/*
+ * Scrollbars: the browser's own bars are hidden and lib/scrollbars.ts
+ * draws a slim teal overlay bar for everything that scrolls. It is always visible at 3px with a
+ * faint rail, widens to 6px while scrolling, pointing at the bar or dragging it, and eases back to
+ * 3px after about a second. "Use my browser's scrollbars" in Settings, Accessibility
+ * (html[data-native-scrollbars]) turns all of this off and brings the browser's own back.
+ */
+html:not([data-native-scrollbars]),
+html:not([data-native-scrollbars]) * {
+  scrollbar-width: none;
+}
+html:not([data-native-scrollbars])::-webkit-scrollbar,
+html:not([data-native-scrollbars]) *::-webkit-scrollbar {
+  display: none;
+}
+html[data-native-scrollbars] .sm-sb {
+  display: none;
+}
+.sm-sb {
+  position: fixed;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--scrollbar-thumb) 14%, transparent);
+  transition:
+    width 0.3s ease,
+    height 0.3s ease;
+}
+.sm-sb[data-axis='y'] {
+  width: 3px;
+}
+.sm-sb[data-axis='x'] {
+  height: 3px;
+}
+.sm-sb.is-active[data-axis='y'] {
+  width: 6px;
+}
+.sm-sb.is-active[data-axis='x'] {
+  height: 6px;
+}
+.sm-sb.is-active {
+  transition-duration: 0.15s;
+}
+.sm-sb-thumb {
+  position: absolute;
+  border-radius: 9999px;
+  background-color: var(--scrollbar-thumb);
+  opacity: 0.8;
+  pointer-events: auto;
+  touch-action: none;
+  transition: opacity 0.3s ease;
+}
+.sm-sb.is-active .sm-sb-thumb {
+  opacity: 1;
+}
+.sm-sb[data-axis='y'] .sm-sb-thumb {
+  left: 0;
+  width: 100%;
+}
+.sm-sb[data-axis='x'] .sm-sb-thumb {
+  top: 0;
+  height: 100%;
+}
+/* A larger grab area than the slim bar looks. */
+.sm-sb-thumb::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+/* A page with the floating Save control keeps a strip free for it (components/save-bar.tsx). */
+html[data-save-bar] main {
+  padding-right: 5rem;
+}

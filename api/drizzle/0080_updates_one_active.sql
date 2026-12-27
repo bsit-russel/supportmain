@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "update_runs_one_active" ON "update_runs" USING btree ("organisation_id") WHERE "update_runs"."state" IN ('requested', 'running');

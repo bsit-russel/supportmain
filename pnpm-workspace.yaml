@@ -1,0 +1,6 @@
+packages:
+  - api
+  - web
+  - kb
+  - shared
+  - e2e

@@ -1,0 +1,1 @@
+ALTER TABLE "desktop_devices" ADD COLUMN "idle_since" timestamp with time zone;

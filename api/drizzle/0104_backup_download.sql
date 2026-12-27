@@ -1,0 +1,2 @@
+ALTER TABLE "backup_runs" DROP CONSTRAINT "backup_runs_kind";--> statement-breakpoint
+ALTER TABLE "backup_runs" ADD CONSTRAINT "backup_runs_kind" CHECK ("backup_runs"."kind" IN ('backup', 'restore', 'test', 'download'));

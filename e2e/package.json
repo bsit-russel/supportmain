@@ -1,0 +1,13 @@
+{
+  "name": "@supportmain/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Byte Size IT (https://byte-size.co.za)",
+  "scripts": {
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

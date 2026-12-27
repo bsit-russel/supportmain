@@ -1,0 +1,1 @@
+ALTER TABLE "requesters" ADD COLUMN "vip" boolean DEFAULT false NOT NULL;

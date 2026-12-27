@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SupportMain</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --teal: #008080;
+      }
+      body {
+        margin: 0;
+        padding: 1.25rem;
+        font:
+          14px system-ui,
+          sans-serif;
+        background: Canvas;
+        color: CanvasText;
+      }
+      main {
+        max-width: 24rem;
+        margin: 0 auto;
+        display: grid;
+        gap: 1rem;
+      }
+      h1 {
+        font-size: 1.3rem;
+        margin: 0;
+      }
+      p {
+        margin: 0;
+        opacity: 0.8;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 0.3rem;
+      }
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 0.55rem 0.65rem;
+        font: inherit;
+        border: 1px solid #8888;
+        border-radius: 6px;
+        background: Field;
+        color: FieldText;
+      }
+      input:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--teal);
+        outline-offset: 1px;
+      }
+      button {
+        padding: 0.55rem 0.8rem;
+        font: inherit;
+        font-weight: 600;
+        border: 1px solid #8888;
+        border-radius: 6px;
+        background: ButtonFace;
+        color: ButtonText;
+        cursor: pointer;
+      }
+      button.primary {
+        color: #fff;
+        background: var(--teal);
+        border-color: var(--teal);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .grid {
+        display: grid;
+        gap: 0.6rem;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.5rem;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 1.05rem;
+        font-weight: 600;
+      }
+      .dot {
+        width: 0.8rem;
+        height: 0.8rem;
+        border-radius: 50%;
+        display: inline-block;
+        position: relative;
+      }
+      .dot.online {
+        background: #22c55e;
+      }
+      .dot.away {
+        background: #eab308;
+      }
+      .dot.lunch {
+        background: #3b82f6;
+      }
+      .dot.dnd {
+        background: #dc2626;
+      }
+      .dot.dnd::after {
+        content: '';
+        position: absolute;
+        left: 18%;
+        right: 18%;
+        top: 42%;
+        height: 16%;
+        background: #fff;
+      }
+      .dot.offline {
+        background: #000;
+        box-shadow: inset 0 0 0 2px #9ca3af;
+      }
+      .chosen {
+        outline: 2px solid var(--teal);
+      }
+      #error {
+        color: #c0392b;
+        min-height: 1.2em;
+      }
+      .check {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
+        font-weight: 400;
+      }
+      .check input {
+        width: auto;
+      }
+      .small {
+        font-size: 12px;
+        opacity: 0.7;
+      }
+      .update {
+        display: grid;
+        gap: 0.6rem;
+        padding: 0.8rem;
+        border: 2px solid var(--teal);
+        border-radius: 8px;
+      }
+      .update h2 {
+        margin: 0;
+        font-size: 1rem;
+      }
+      .update .notes {
+        white-space: pre-wrap;
+        font-size: 12px;
+      }
+      footer {
+        display: grid;
+        gap: 0.4rem;
+        border-top: 1px solid #8884;
+        padding-top: 0.8rem;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>SupportMain</h1>
+
+      <section id="update" class="update" hidden aria-live="polite">
+        <h2 id="update-title"></h2>
+        <p id="update-notes" class="notes small"></p>
+        <button id="update-now" class="primary">Update now</button>
+        <button id="update-auto">Turn on auto-update</button>
+        <button id="update-later">Not now (ask again in 2 days)</button>
+      </section>
+
+      <form id="pair" class="grid" hidden>
+        <p>
+          This small app shows your SupportMain notifications and keeps your status up to date. You
+          do your work in your browser.
+        </p>
+        <div>
+          <label for="address">Server address</label>
+          <input
+            id="address"
+            autocomplete="url"
+            spellcheck="false"
+            placeholder="desk.example.com"
+          />
+        </div>
+        <div>
+          <label for="code">Pairing code</label>
+          <input id="code" autocomplete="off" spellcheck="false" placeholder="ABCDE-FGHJK" />
+          <p class="small">
+            In SupportMain, open Settings, then Desktop app, and click “Get a pairing code”.
+          </p>
+          <p class="small" id="keyring-tip" hidden>
+            Before pairing on Linux, we recommend a keyring (GNOME Keyring or KWallet). Without one
+            the app's login is kept in a protected file, which works but is less secure.
+          </p>
+        </div>
+        <button id="pair-go" type="submit" class="primary">Pair this computer</button>
+      </form>
+
+      <section id="paired" class="grid" hidden>
+        <p class="status"><span id="dot" class="dot"></span><span id="status-text"></span></p>
+        <p id="server" class="small"></p>
+        <div class="row" id="choices"></div>
+        <button id="reset">Reset status</button>
+        <label class="check"
+          ><input id="autostart" type="checkbox" /> Start SupportMain when I sign in to this
+          computer</label
+        >
+        <button id="open" class="primary">Open SupportMain in my browser</button>
+        <button id="unpair">Unpair this computer</button>
+        <p id="token-note" class="small" hidden>
+          This computer has no working keyring, so the app's login is kept in a protected file. That
+          works, but is less secure. We recommend installing a keyring (for example GNOME Keyring or
+          KWallet) and restarting the app.
+        </p>
+      </section>
+
+      <p id="error" role="alert"></p>
+
+      <footer>
+        <p class="small" id="version"></p>
+        <label class="check"
+          ><input id="auto-update" type="checkbox" /> Install new versions automatically (no
+          questions asked)</label
+        >
+        <button id="check-updates">Check for updates</button>
+        <p id="update-message" class="small" role="status"></p>
+      </footer>
+    </main>
+    <script>
+      const invoke = window.__TAURI__.core.invoke;
+      const LABELS = {
+        online: 'Online',
+        away: 'Away',
+        lunch: 'Lunch',
+        dnd: 'Do not disturb',
+        offline: 'Offline',
+      };
+      const $ = (id) => document.getElementById(id);
+      const error = $('error');
+      let state = null;
+
+      function render(next) {
+        state = next;
+        $('pair').hidden = next.paired;
+        $('keyring-tip').hidden = !navigator.userAgent.includes('Linux');
+        $('token-note').hidden = !next.tokenInFile;
+        $('paired').hidden = !next.paired;
+        if (!next.paired && next.server && !$('address').value) $('address').value = next.server;
+        error.textContent = next.error || '';
+        renderUpdate(next);
+        if (!next.paired) return;
+        $('dot').className = 'dot ' + next.status;
+        $('status-text').textContent = LABELS[next.status] || next.status;
+        $('reset').hidden = !next.chosen;
+        $('autostart').checked = next.autostart;
+        $('server').textContent = 'Paired with ' + next.server;
+        const choices = $('choices');
+        choices.replaceChildren();
+        for (const id of ['online', 'away', 'lunch', 'dnd']) {
+          const button = document.createElement('button');
+          button.textContent = LABELS[id];
+          const current = next.chosen || 'online';
+          if (current === id) button.className = 'chosen';
+          button.disabled = id === 'lunch' && next.lunchUsedToday && current !== 'lunch';
+          if (button.disabled) button.title = 'You have already had Lunch today.';
+          button.addEventListener('click', async () => {
+            try {
+              await invoke('set_status', { status: id });
+            } catch (e) {
+              error.textContent = String(e);
+            }
+          });
+          choices.append(button);
+        }
+      }
+
+      function renderUpdate(next) {
+        const asking = Boolean(next.updatePrompt);
+        $('update').hidden = !asking;
+        if (asking) {
+          $('update-title').textContent = 'Version ' + next.updatePrompt + ' is available';
+          $('update-notes').textContent = next.updateNotes || '';
+          $('update-notes').hidden = !next.updateNotes;
+        }
+        for (const id of ['update-now', 'update-auto', 'update-later', 'check-updates']) {
+          $(id).disabled = next.updateBusy;
+        }
+        $('auto-update').checked = next.autoUpdate;
+        $('version').textContent = 'Version ' + next.version;
+        $('update-message').textContent = next.updateMessage || '';
+        $('check-updates').hidden = !next.canUpdate;
+      }
+
+      for (const [id, command, args] of [
+        ['update-now', 'update_now', {}],
+        ['update-auto', 'set_auto_update', { enabled: true }],
+        ['update-later', 'update_later', {}],
+        ['check-updates', 'check_updates', {}],
+      ]) {
+        $(id).addEventListener('click', async () => {
+          try {
+            await invoke(command, args);
+          } catch (e) {
+            error.textContent = String(e);
+          }
+        });
+      }
+      $('auto-update').addEventListener('change', async (event) => {
+        try {
+          await invoke('set_auto_update', { enabled: event.target.checked });
+        } catch (e) {
+          error.textContent = String(e);
+        }
+      });
+
+      $('pair').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        error.textContent = '';
+        $('pair-go').disabled = true;
+        try {
+          await invoke('pair', { address: $('address').value, code: $('code').value });
+          $('code').value = '';
+        } catch (e) {
+          error.textContent = String(e);
+        } finally {
+          $('pair-go').disabled = false;
+        }
+      });
+      $('reset').addEventListener('click', async () => {
+        try {
+          await invoke('set_status', { status: 'online' });
+        } catch (e) {
+          error.textContent = String(e);
+        }
+      });
+      $('autostart').addEventListener('change', async (event) => {
+        try {
+          await invoke('set_autostart', { enabled: event.target.checked });
+        } catch (e) {
+          error.textContent = String(e);
+        }
+      });
+      $('open').addEventListener('click', () => invoke('open_browser'));
+      $('unpair').addEventListener('click', async () => {
+        try {
+          await invoke('unpair');
+        } catch (e) {
+          error.textContent = String(e);
+        }
+      });
+
+      window.__TAURI__.event.listen('state', (event) => render(event.payload));
+      invoke('get_state').then(render);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "supportmain-desktop",
+  "private": true,
+  "version": "0.0.0",
+  "description": "SupportMain desktop app: the web app in its own window (Tauri)",
+  "license": "MIT",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build:linux": "tauri build --bundles appimage",
+    "build:windows": "tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis",
+    "test": "node --test scripts/latest-json.test.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

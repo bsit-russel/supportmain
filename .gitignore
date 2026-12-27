@@ -1,0 +1,25 @@
+# Dependencies and builds
+node_modules/
+dist/
+build/
+.astro/
+coverage/
+test-results/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Logs and local data
+updater/
+.updater/
+backups/
+*.log
+uploads/
+data/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store

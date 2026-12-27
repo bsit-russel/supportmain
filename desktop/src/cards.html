@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SupportMain notifications</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --back: #ffffff;
+        --text: #111827;
+        --soft: #4b5563;
+        --line: #d1d5db;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --back: #1b1c1e;
+          --text: #f3f4f6;
+          --soft: #b6bac2;
+          --line: #3a3d42;
+        }
+      }
+      html,
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: transparent;
+        font:
+          14px system-ui,
+          sans-serif;
+        color: var(--text);
+        user-select: none;
+      }
+      #cards {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      #stack {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 2px;
+      }
+      .card {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 10px 10px 10px 12px;
+        background: var(--back);
+        border: 1px solid var(--line);
+        border-left: 4px solid #008080;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .card.new {
+        animation: slide 0.25s ease-out;
+      }
+      @keyframes slide {
+        from {
+          transform: translateY(-100%);
+          opacity: 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .card.new {
+          animation: none;
+        }
+      }
+      .words {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .title,
+      .body {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .title {
+        font-weight: 600;
+        -webkit-line-clamp: 2;
+      }
+      .body {
+        color: var(--soft);
+        -webkit-line-clamp: 3;
+      }
+      button {
+        font: inherit;
+        color: var(--soft);
+        background: none;
+        border: 0;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .close {
+        font-size: 18px;
+        line-height: 1;
+        padding: 0 4px;
+      }
+      .close:hover {
+        color: var(--text);
+      }
+      #more {
+        align-self: center;
+        padding: 3px 12px;
+        background: var(--back);
+        border: 1px solid var(--line);
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stack">
+      <div id="cards"></div>
+      <button id="more" type="button" hidden></button>
+    </div>
+    <script>
+      const { invoke } = window.__TAURI__.core;
+      const SHOW_MS = 8000;
+      const $ = (id) => document.getElementById(id);
+      // One element and countdown per card on screen. Hovering stops every countdown.
+      const shown = new Map();
+      let hovering = false;
+      let paused = false;
+
+      // The same rising chime as the web app's bell (web/src/lib/reminders.ts).
+      function chime() {
+        try {
+          const ctx = new AudioContext();
+          [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+            const start = ctx.currentTime + i * 0.12;
+            const last = i === 3;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, start);
+            gain.gain.exponentialRampToValueAtTime(0.18, start + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.0001, start + (last ? 1.1 : 0.4));
+            osc.connect(gain).connect(ctx.destination);
+            osc.start(start);
+            osc.stop(start + (last ? 1.15 : 0.45));
+          });
+          setTimeout(() => void ctx.close(), 1800);
+        } catch {
+          // No sound available: the card still shows.
+        }
+      }
+
+      function element(tag, className, text) {
+        const el = document.createElement(tag);
+        el.className = className;
+        if (text !== undefined) el.textContent = text;
+        return el;
+      }
+
+      // Card text comes from tickets and emails: only ever set as text, never as HTML.
+      function make(card) {
+        const el = element('div', 'card new');
+        el.setAttribute('role', 'alert');
+        const words = element('div', 'words');
+        words.append(element('div', 'title', card.title), element('div', 'body', card.body));
+        const close = element('button', 'close', '×');
+        close.type = 'button';
+        close.setAttribute('aria-label', 'Close');
+        close.addEventListener('click', (event) => {
+          event.stopPropagation();
+          invoke('card_done', { id: card.id });
+        });
+        el.append(words, close);
+        el.addEventListener('click', () => invoke('card_open', { id: card.id }));
+        return el;
+      }
+
+      function render({ cards, more, chime: ring, paused: wait }) {
+        paused = wait;
+        const wanted = new Set(cards.map((c) => c.id));
+        for (const [id, entry] of shown) {
+          if (wanted.has(id)) continue;
+          entry.el.remove();
+          shown.delete(id);
+        }
+        for (const card of cards) {
+          if (shown.has(card.id)) continue;
+          const el = make(card);
+          $('cards').append(el);
+          shown.set(card.id, { el, left: SHOW_MS });
+        }
+        $('more').hidden = more === 0;
+        $('more').textContent = `+${more} more`;
+        if (!shown.size) {
+          hovering = false;
+          return;
+        }
+        if (paused) return;
+        fit();
+        if (ring) chime();
+      }
+
+      function fit() {
+        if (!shown.size || paused) return;
+        void invoke('cards_fit', { height: $('stack').offsetHeight });
+      }
+
+      // The height changes if the window's width does (another screen or scaling).
+      new ResizeObserver(fit).observe($('stack'));
+
+      setInterval(() => {
+        if (hovering || paused) return;
+        for (const [id, entry] of shown) {
+          entry.left -= 250;
+          if (entry.left === 0) invoke('card_done', { id });
+        }
+      }, 250);
+
+      $('stack').addEventListener('mouseenter', () => (hovering = true));
+      $('stack').addEventListener('mouseleave', () => (hovering = false));
+      $('more').addEventListener('click', () => invoke('cards_more'));
+
+      window.__TAURI__.event.listen('cards', (event) => render(event.payload));
+      invoke('cards_current').then((stack) => stack.cards.length && render(stack));
+    </script>
+  </body>
+</html>
