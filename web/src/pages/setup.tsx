@@ -1,3 +1,4 @@
+import { CommandBlock } from '@/components/command-block';
 import type { LoginResponse, SetupRequest } from '@supportmain/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
@@ -71,9 +72,10 @@ export function SetupPage() {
             onChange={field('code')}
           />
           <p className="text-xs text-muted-foreground">
-            The server prints it in its log. On the server, run{' '}
-            <code>docker compose logs api | grep "setup code"</code>
+            The server prints it in its log. On the server, in the SupportMain folder (usually{' '}
+            <code>/opt/supportmain</code>), run:
           </p>
+          <CommandBlock command='docker compose logs api | grep "setup code"' />
         </div>
         <div className="grid gap-2">
           <Label htmlFor="setup-organisation">Organisation name</Label>

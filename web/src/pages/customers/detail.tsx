@@ -1,7 +1,7 @@
 import { PlusLabel } from '@/components/plus-label';
 import type { CompanyDetail, ContactView } from '@supportmain/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, Star, X } from 'lucide-react';
+import { ArrowLeft, Plus, ShieldCheck, Star, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { FormError } from '@/components/auth-layout';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +20,7 @@ import { VipStar } from './vip-star';
 import { Agreement } from './agreement';
 import { BlockBadge } from './block-badge';
 import { CompanySla } from './sla';
+import { ContactPrivacy } from './privacy';
 import { Sites } from './sites';
 
 const call = (method: string, path: string, body?: unknown) =>
@@ -260,6 +261,8 @@ export function CompanyPage({ id }: { id: string }) {
   const canManage = canAnywhere(access.data, 'customers.manage');
   const [editing, setEditing] = useState(false);
   const [contactDialog, setContactDialog] = useState<ContactView | 'new' | null>(null);
+  const [privacy, setPrivacy] = useState<ContactView | null>(null);
+  const canSeeData = access.data?.globalAdmin === true;
   const company = useQuery({
     queryKey: ['customers', 'company', id],
     queryFn: () => api<CompanyDetail>(`/customers/${id}`),
@@ -380,22 +383,29 @@ export function CompanyPage({ id }: { id: string }) {
                     </span>
                   )}
                 </span>
-                {canManage && (
-                  <span className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      aria-pressed={contact.vip}
-                      disabled={toggleVip.isPending}
-                      onClick={() => toggleVip.mutate(contact)}
-                    >
-                      <Star className={cn(contact.vip && 'fill-amber-400 text-amber-500')} />
-                      {contact.vip ? 'VIP' : 'Mark VIP'}
+                <span className="flex gap-2">
+                  {canSeeData && (
+                    <Button variant="outline" onClick={() => setPrivacy(contact)}>
+                      <ShieldCheck /> Personal data
                     </Button>
-                    <Button variant="outline" onClick={() => setContactDialog(contact)}>
-                      Edit
-                    </Button>
-                  </span>
-                )}
+                  )}
+                  {canManage && (
+                    <span className="flex gap-2">
+                      <Button
+                        variant="outline"
+                        aria-pressed={contact.vip}
+                        disabled={toggleVip.isPending}
+                        onClick={() => toggleVip.mutate(contact)}
+                      >
+                        <Star className={cn(contact.vip && 'fill-amber-400 text-amber-500')} />
+                        {contact.vip ? 'VIP' : 'Mark VIP'}
+                      </Button>
+                      <Button variant="outline" onClick={() => setContactDialog(contact)}>
+                        Edit
+                      </Button>
+                    </span>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
@@ -408,6 +418,7 @@ export function CompanyPage({ id }: { id: string }) {
         <CompanySla companyId={c.id} />
       </PageSave>
 
+      {privacy && <ContactPrivacy contact={privacy} onClose={() => setPrivacy(null)} />}
       {editing && <DetailsDialog company={c} onClose={() => setEditing(false)} />}
       {contactDialog && (
         <ContactDialog

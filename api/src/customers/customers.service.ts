@@ -61,7 +61,7 @@ export class CustomersService {
         `SELECT r.email::text AS email, r.display_name AS "displayName", r.vip,
                 c.name::text AS company
          FROM requesters r LEFT JOIN companies c ON c.id = r.company_id
-         WHERE r.email::text ILIKE $1 OR r.display_name ILIKE $1
+         WHERE r.erased_at IS NULL AND (r.email::text ILIKE $1 OR r.display_name ILIKE $1)
          ORDER BY r.vip DESC, r.email LIMIT 8`,
         [like],
       );
@@ -140,7 +140,7 @@ export class CustomersService {
                     OR EXISTS (SELECT 1 FROM company_sites st WHERE st.company_id = c.id
                        AND (st.name ILIKE $2 OR st.address ILIKE $2))
                     OR EXISTS (SELECT 1 FROM requesters r WHERE r.company_id = c.id
-                       AND (r.email::text ILIKE $2 OR r.display_name ILIKE $2)))`;
+                       AND r.erased_at IS NULL AND (r.email::text ILIKE $2 OR r.display_name ILIKE $2)))`;
       }
       const { rows } = await client.query<{
         id: string;
@@ -154,7 +154,8 @@ export class CustomersService {
         `SELECT c.id, c.name::text AS name, c.archived_at,
                 COALESCE((SELECT array_agg(d.domain::text ORDER BY d.domain)
                           FROM company_domains d WHERE d.company_id = c.id), '{}') AS domains,
-                (SELECT count(*) FROM requesters r WHERE r.company_id = c.id) AS contacts,
+                (SELECT count(*) FROM requesters r WHERE r.company_id = c.id
+                 AND r.erased_at IS NULL) AS contacts,
                 (SELECT count(*) FROM requesters r WHERE r.company_id = c.id AND r.vip) AS vips,
                 (SELECT count(*) FROM company_sites st
                  WHERE st.company_id = c.id AND st.archived_at IS NULL) AS sites
@@ -193,7 +194,7 @@ export class CustomersService {
       `SELECT r.id, r.email::text AS email, r.display_name AS "displayName", r.phone, r.vip,
               COALESCE((SELECT array_agg(sc.site_id ORDER BY sc.site_id) FROM site_contacts sc
                         WHERE sc.requester_id = r.id), '{}') AS "siteIds"
-       FROM requesters r WHERE r.company_id = $1
+       FROM requesters r WHERE r.company_id = $1 AND r.erased_at IS NULL
        ORDER BY r.vip DESC, lower(COALESCE(r.display_name, r.email::text))`,
       [id],
     );
@@ -313,7 +314,7 @@ export class CustomersService {
       if (billingContact !== current.billing_contact_id) {
         if (billingContact) {
           const { rowCount } = await client.query(
-            'SELECT 1 FROM requesters WHERE id = $1 AND company_id = $2',
+            'SELECT 1 FROM requesters WHERE id = $1 AND company_id = $2 AND erased_at IS NULL',
             [billingContact, id],
           );
           if (!rowCount) throw new BadRequestException('Pick one of this customer’s contacts.');
@@ -509,7 +510,7 @@ export class CustomersService {
           company_id: string | null;
         }>(
           `SELECT email::text AS email, display_name, phone, vip, company_id
-           FROM requesters WHERE id = $1 FOR UPDATE`,
+           FROM requesters WHERE id = $1 AND erased_at IS NULL FOR UPDATE`,
           [id],
         )
       ).rows[0];
@@ -605,7 +606,7 @@ export class CustomersService {
       throw new BadRequestException('A site needs at least one contact.');
     }
     const found = await client.query<{ id: string }>(
-      'SELECT id FROM requesters WHERE company_id = $1 AND id = ANY($2::uuid[])',
+      'SELECT id FROM requesters WHERE company_id = $1 AND id = ANY($2::uuid[]) AND erased_at IS NULL',
       [companyId, unique],
     );
     if (found.rowCount !== unique.length) {

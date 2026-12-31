@@ -136,4 +136,7 @@ export const AUDIT_LABELS: Record<AuditAction, string> = {
   'company_domain.removed': 'Removed an email domain from a company',
   'contact.created': 'Added a customer contact',
   'contact.updated': 'Changed a customer contact',
+  'contact.exported': 'Exported a customer contact’s data',
+  'contact.erased': 'Deleted a customer contact’s personal data',
+  'user.exported': 'Exported a staff member’s data',
 };

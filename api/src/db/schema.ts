@@ -584,6 +584,8 @@ export const requesters = pgTable(
     companyId: uuid('company_id'),
     /** A VIP contact's tickets get attention faster (shown with a star). */
     vip: boolean('vip').notNull().default(false),
+    /** When their personal details were deleted on request; the row stays for past tickets. */
+    erasedAt: timestamp('erased_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
