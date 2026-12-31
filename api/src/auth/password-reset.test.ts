@@ -219,6 +219,24 @@ describe.skipIf(!testDatabaseUrl)('password reset and Microsoft sign-in', () => 
     expect((await login('unlocked-password')).status).toBe(200);
   });
 
+  it('sends no self-service link to an account without a password, only how to sign in', async () => {
+    await clearCooldown();
+    const { rows } = await db.pool.query('SELECT password_hash FROM users WHERE id = $1', [userId]);
+    await db.pool.query('UPDATE users SET password_hash = NULL WHERE id = $1', [userId]);
+    expect(await runResetJob()).toBeUndefined();
+    expect(mailer.sent.at(-1)!.text).toContain('Sign in with Microsoft');
+    // An admin can still send one, to move the person to a password.
+    const before = mailer.sent.length;
+    await withOrganisation(db.appPool, org, (client) =>
+      sendPasswordResetEmail(client, userId, deps, true),
+    );
+    expect(mailer.sent[before]!.text).toContain('#token=');
+    await db.pool.query('UPDATE users SET password_hash = $2 WHERE id = $1', [
+      userId,
+      rows[0].password_hash,
+    ]);
+  });
+
   it('hides Microsoft sign-in while Microsoft 365 is not set up', async () => {
     const options = await fetch(`${base}/auth/options`);
     expect(await options.json()).toEqual({ microsoft: false });

@@ -24,15 +24,17 @@ export async function registerHandlers(boss: PgBoss, pool: Pool, deps: HandlerDe
   await workOrganisationJobs(boss, pool, QUEUES.ping, async (client) => {
     await client.query('SELECT 1');
   });
-  await workOrganisationJobs<{ userId: string }>(
+  await workOrganisationJobs<{ userId: string; byAdmin?: boolean }>(
     boss,
     pool,
     QUEUES.passwordResetEmail,
     async (client, data) =>
-      sendPasswordResetEmail(client, data.userId, {
-        mailer: deps.mailer,
-        ...(await deps.resolve()),
-      }),
+      sendPasswordResetEmail(
+        client,
+        data.userId,
+        { mailer: deps.mailer, ...(await deps.resolve()) },
+        data.byAdmin,
+      ),
   );
   await workOrganisationJobs<{ userId: string }>(
     boss,

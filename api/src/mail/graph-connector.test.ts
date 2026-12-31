@@ -119,6 +119,25 @@ describe('Microsoft Graph mailbox', () => {
     expect((await mail!.attachments[0]!.load()).toString()).toBe('abc');
   });
 
+  it('reads on to the next page past mail already dealt with', async () => {
+    const message = (id: string) => ({
+      id,
+      from: { emailAddress: { address: 'pat@acme.test' } },
+      body: { contentType: 'html', content: '' },
+      receivedDateTime: '2026-12-18T10:00:00Z',
+    });
+    const next = 'https://graph.microsoft.com/v1.0/next-page';
+    const { mailbox } = connector({
+      [`GET ${user}/mailFolders/inbox/messages`]: () =>
+        json({ value: [message('old-1'), message('old-2')], '@odata.nextLink': next }),
+      ['GET /next-page']: () => json({ value: [message('new-1')] }),
+    });
+    const mails = await mailbox.fetchNew(2, new Date('2026-12-18T09:00:00Z'), (ids) =>
+      Promise.resolve(new Set(ids.filter((id) => id.startsWith('old')))),
+    );
+    expect(mails.map((m) => m.providerId)).toEqual(['new-1']);
+  });
+
   it('marks mail as read once dealt with', async () => {
     const { mailbox, calls } = connector({
       [`PATCH ${user}/messages/AAA`]: () => json({}),

@@ -57,6 +57,8 @@ export interface InboundContext {
 export type InboundOutcome =
   | { kind: 'duplicate' }
   | { kind: 'ignored'; reason: IgnoredReason | 'blocked' | 'own_mailbox' }
+  /** Over the hourly limit on new tickets: left in the mailbox for a person to read. */
+  | { kind: 'limited'; from: string }
   | {
       kind: 'ticket';
       ticketId: string;
@@ -77,6 +79,12 @@ export type InboundOutcome =
 
 const MAX_BODY = 50_000;
 const MAX_SUBJECT = 300;
+/**
+ * The most new tickets email can open in an hour, from one sender and altogether, so a flood
+ * of mail can't use up the day's ticket numbers (9 999).
+ */
+export const NEW_TICKETS_PER_SENDER_HOUR = 30;
+export const NEW_TICKETS_PER_HOUR = 200;
 /** The most people an incoming email can put on a ticket (the same limit as for agents). */
 const MAX_COPIED_IN = 10;
 const CLOSED = ['resolved', 'closed_no_response', 'merged', 'cancelled'];
@@ -86,15 +94,15 @@ const WAKE_ON_REPLY = ['new', 'pending', 'on_hold'];
 const REOPENS = ['resolved', 'closed_no_response'];
 
 /** The Message-ID we file an email under; made up from the mailbox's ID if the sender left it out. */
-export function mailKey(mail: InboundMail): string {
+export function mailKey(mail: Pick<InboundMail, 'internetMessageId' | 'providerId'>): string {
   const own = mail.internetMessageId ? cleanMessageId(mail.internetMessageId) : '';
   return own || `no-id-${cleanMessageId(mail.providerId)}@generated.invalid`;
 }
 
-async function recordIgnored(
+export async function recordIgnored(
   client: PoolClient,
   organisationId: string,
-  mail: InboundMail,
+  mail: Pick<InboundMail, 'internetMessageId' | 'providerId' | 'from'>,
   reason: string,
 ): Promise<void> {
   await client.query(
@@ -433,6 +441,7 @@ async function insertMessage(
   text: string,
   html: string | null = null,
   notes: readonly string[] = [],
+  senderVerified = false,
 ): Promise<string> {
   let body = text.slice(0, MAX_BODY);
   for (const note of notes) body += `${body ? '\n\n' : ''}${note}`;
@@ -441,14 +450,16 @@ async function insertMessage(
   }
   if (!body) body = '(no message text)';
   const { rows } = await client.query<{ id: string }>(
-    `INSERT INTO messages (organisation_id, work_item_id, kind, author_requester_id, body, body_html)
-     VALUES ($1, $2, 'reply', $3, $4, $5) RETURNING id`,
+    `INSERT INTO messages (organisation_id, work_item_id, kind, author_requester_id, body, body_html,
+                           sender_verified)
+     VALUES ($1, $2, 'reply', $3, $4, $5, $6) RETURNING id`,
     [
       ctx.organisationId,
       workItemId,
       requesterId,
       body,
       html === null ? null : html + notes.map((n) => `<p>${escapeHtml(n)}</p>`).join(''),
+      senderVerified,
     ],
   );
   const id = rows[0]!.id;
@@ -508,7 +519,24 @@ export async function screenInbound(
   const seen = await client.query('SELECT 1 FROM mail_messages WHERE internet_message_id = $1', [
     mailKey(mail),
   ]);
-  if (seen.rowCount) return { kind: 'duplicate' };
+  if (seen.rowCount) {
+    // A second copy of an email we have: noted under the mailbox's own id, so it isn't
+    // fetched again on every read.
+    await client.query(
+      `INSERT INTO mail_messages (organisation_id, internet_message_id, provider_id, direction,
+                                  kind, ignored_reason, from_address)
+       SELECT $1, $2, $3, 'in', 'ignored', 'duplicate', $4
+       WHERE NOT EXISTS (SELECT 1 FROM mail_messages WHERE direction = 'in' AND provider_id = $3)
+       ON CONFLICT DO NOTHING`,
+      [
+        org,
+        `${mailKey(mail)}#${mail.providerId}`,
+        mail.providerId,
+        mail.from.address.toLowerCase(),
+      ],
+    );
+    return { kind: 'duplicate' };
+  }
   const from = mail.from.address.trim().toLowerCase();
   if (!isEmailAddress(from) || from === ctx.mailboxAddress.toLowerCase()) {
     await recordIgnored(client, org, mail, 'own_mailbox');
@@ -527,6 +555,28 @@ export async function screenInbound(
     return { kind: 'ignored', reason: 'blocked' };
   }
   return null;
+}
+
+/**
+ * A sender's count is kept apart for confirmed and unconfirmed mail, so forged mail can't use
+ * up a real customer's allowance.
+ */
+async function overTicketLimit(
+  client: PoolClient,
+  from: string,
+  senderVerified: boolean,
+): Promise<boolean> {
+  const { rows } = await client.query<{ all: number; sender: number }>(
+    `SELECT count(*)::int AS all, count(*) FILTER (WHERE r.email = $1 AND EXISTS (
+              SELECT 1 FROM messages m WHERE m.work_item_id = w.id
+                AND m.author_requester_id = w.requester_id
+                AND COALESCE(m.sender_verified, false) = $2))::int AS sender
+     FROM tickets t JOIN work_items w ON w.id = t.work_item_id
+     LEFT JOIN requesters r ON r.id = w.requester_id
+     WHERE t.channel = 'email' AND w.created_at > now() - interval '1 hour'`,
+    [from, senderVerified],
+  );
+  return rows[0]!.sender >= NEW_TICKETS_PER_SENDER_HOUR || rows[0]!.all >= NEW_TICKETS_PER_HOUR;
 }
 
 /**
@@ -559,6 +609,14 @@ export async function processInbound(
   }
   // A cancelled project ticket keeps no customer details and takes no more mail.
   if (thread?.kind === 'project' && thread.status === 'cancelled') thread = null;
+  const continues =
+    thread?.kind === 'project' ||
+    (thread?.kind === 'service' &&
+      (!CLOSED.includes(thread.status) || REOPENS.includes(thread.status)));
+  if (!continues && (await overTicketLimit(client, from, mail.senderVerified))) {
+    await recordIgnored(client, org, mail, 'ticket_limit');
+    return { kind: 'limited', from };
+  }
   const raw = bodyText(mail);
   const requester = await findOrCreateRequester(client, org, {
     email: from,
@@ -577,6 +635,7 @@ export async function processInbound(
       text,
       storedHtml(ctx, mail, text !== raw),
       await copyOthers(client, org, thread, mail, from, ctx.mailboxAddress, blocks),
+      true,
     );
     await recordMail(client, ctx, mail, thread.id, messageId);
     await client.query('UPDATE work_items SET updated_at = now() WHERE id = $1', [thread.id]);
@@ -615,6 +674,7 @@ export async function processInbound(
       text,
       storedHtml(ctx, mail, text !== raw),
       await copyOthers(client, org, thread, mail, from, ctx.mailboxAddress, blocks),
+      true,
     );
     await recordMail(client, ctx, mail, thread.id, messageId);
     // Someone who has since left or been switched off can't pick it up again, so a reopened
@@ -688,6 +748,7 @@ export async function processInbound(
     firstText,
     storedHtml(ctx, mail, firstText !== raw),
     notes,
+    mail.senderVerified,
   );
   await recordMail(client, ctx, mail, id, messageId);
   await recordAudit(client, org, {

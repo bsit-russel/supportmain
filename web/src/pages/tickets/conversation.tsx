@@ -74,7 +74,9 @@ function Message({ ticket, message }: { ticket: TicketView; message: MessageView
   const [plain, setPlain] = useState(false);
   const [previewing, setPreviewing] = useState<MessageView['attachments'][number] | null>(null);
   const [asked, setAsked] = useState(false);
-  const images = asked || !ticket.unknownSender;
+  // By who wrote it, not by the ticket: a third party's pictures on a known customer's ticket
+  // stay hidden until asked for.
+  const images = asked || (message.author.type === 'requester' && message.author.known === true);
   const note = message.kind === 'note';
   const projectNote = note && ticket.kind === 'project';
   const author =

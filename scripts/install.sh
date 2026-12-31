@@ -160,7 +160,10 @@ install_updater_service() {
   owner="$(stat -c %U "$INSTALL_DIR")"
   mkdir -p "$INSTALL_DIR/updater/in" "$INSTALL_DIR/updater/out" 2>/dev/null || $SUDO mkdir -p "$INSTALL_DIR/updater/in" "$INSTALL_DIR/updater/out"
   $SUDO chown -R "$owner" "$INSTALL_DIR/updater"
-  chmod 777 "$INSTALL_DIR/updater/in" 2>/dev/null || $SUDO chmod 777 "$INSTALL_DIR/updater/in"   # the API container writes here (as uid 1000)
+  # The API container writes here (as uid 1000) and the updater, as the owner, takes the
+  # request away. Nobody else on the server needs it.
+  $SUDO chown "1000:$(id -g "$owner")" "$INSTALL_DIR/updater/in"
+  $SUDO chmod 770 "$INSTALL_DIR/updater/in"
   chmod 755 "$INSTALL_DIR/updater" "$INSTALL_DIR/updater/out" 2>/dev/null || $SUDO chmod 755 "$INSTALL_DIR/updater" "$INSTALL_DIR/updater/out"
   $SUDO rm -f "$INSTALL_DIR/updater/out/installed"
   command -v systemctl >/dev/null 2>&1 || { note "No systemd here: updates are run with 'bash scripts/install.sh --update'."; return 0; }
@@ -324,7 +327,7 @@ fi
 DESK_HOST="$(env_value DESK_HOST)"; PORTAL_HOST="$(env_value PORTAL_HOST)"; KB_HOST="$(env_value KB_HOST)"
 [ -n "$DESK_HOST" ] || die "DESK_HOST is missing from $INSTALL_DIR/.env."
 
-mkdir -p updater/in updater/out; chmod 777 updater/in; chmod 755 updater updater/out   # shared with the API container (software updates)
+mkdir -p updater/in updater/out; chmod 755 updater updater/out   # shared with the API container (software updates); install_updater_service sets updater/in
 mkdir -p backups; chmod 700 backups   # made here so it belongs to you, not to Docker
 
 say "Building and starting SupportMain (the first build takes several minutes)"

@@ -119,6 +119,7 @@ interface MessageRow {
   requester_id: string | null;
   requester_name: string | null;
   requester_email: string | null;
+  requester_known: boolean;
   attachments: AttachmentView[] | null;
   mentions: { id: string; displayName: string }[] | null;
   merged_from: string | null;
@@ -135,6 +136,7 @@ function toView(row: MessageRow): MessageView {
           id: row.requester_id!,
           displayName: row.requester_name,
           email: row.requester_email ?? '',
+          known: row.requester_known,
         },
     body: row.body,
     bodyHtml: row.body_html,
@@ -153,6 +155,7 @@ const SELECT = `
   SELECT m.id, m.kind, m.body, m.body_html, m.is_resolution, m.created_at,
          u.id AS user_id, u.display_name AS user_name,
          r.id AS requester_id,
+         (r.company_id IS NOT NULL AND m.sender_verified IS TRUE) AS requester_known,
          -- A cancelled ticket keeps no customer details, and viewing it is open to everyone.
          CASE WHEN w.status = 'cancelled' AND r.id IS NOT NULL THEN 'Customer (removed)'
               ELSE r.display_name END AS requester_name,

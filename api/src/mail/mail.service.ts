@@ -51,6 +51,7 @@ import {
 import {
   mailKey,
   processInbound,
+  recordIgnored,
   screenInbound,
   type InboundOutcome,
   type StoredAttachment,
@@ -156,6 +157,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Mail');
   private timer: ReturnType<typeof setInterval> | undefined;
   private running = false;
+  private readonly limitTold = new Map<string, number>();
 
   constructor(
     @Inject(DB_POOL) private readonly pool: Pool,
@@ -245,7 +247,9 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     // Only mail received since email was switched on is read. The mark moves forward as mail is
     // dealt with, and stops at the first email that could not be, so nothing is skipped.
     const since = settings.readFrom ?? new Date();
-    const mails = await connector.fetchNew(FETCH_AT_A_TIME, since);
+    const mails = await connector.fetchNew(FETCH_AT_A_TIME, since, (ids) =>
+      this.alreadySeen(organisationId, ids),
+    );
     let imported = 0;
     let safeUpTo: Date | null = null;
     let blocked = false;
@@ -295,6 +299,17 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     return imported;
   }
 
+  private alreadySeen(organisationId: string, providerIds: string[]): Promise<Set<string>> {
+    return withOrganisation(this.pool, organisationId, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT provider_id AS id FROM mail_messages
+         WHERE direction = 'in' AND provider_id = ANY($1::text[])`,
+        [providerIds],
+      );
+      return new Set(rows.map((r) => r.id));
+    });
+  }
+
   private countAttempt(organisationId: string, key: string): Promise<number> {
     return withOrganisation(this.pool, organisationId, async (client) => {
       const { rows } = await client.query<{ attempts: number }>(
@@ -322,6 +337,20 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     mail: InboundMail,
   ): Promise<void> {
     await connector.markProcessed(mail.providerId).catch(() => undefined);
+    // Recorded, so it is not read again.
+    await withOrganisation(this.pool, organisationId, (client) =>
+      recordIgnored(
+        client,
+        organisationId,
+        // Only what is recorded: reading the rest of this email may be what failed.
+        {
+          internetMessageId: mail.internetMessageId,
+          providerId: mail.providerId,
+          from: { address: oneLine(mail.from.address), name: null },
+        },
+        'failed',
+      ),
+    );
     await this.clearAttempts(organisationId, mailKey(mail));
     await this.tellAdmins(
       organisationId,
@@ -464,7 +493,16 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
   /** Bell notifications for what an email did, after it is saved. */
   private async tell(organisationId: string, outcome: InboundOutcome): Promise<void> {
     try {
-      if (outcome.kind === 'reply') {
+      if (outcome.kind === 'limited') {
+        // One notice an hour: a flood must not fill the bell as well.
+        if (Date.now() - (this.limitTold.get(organisationId) ?? 0) < 3_600_000) return;
+        this.limitTold.set(organisationId, Date.now());
+        await this.tellAdmins(
+          organisationId,
+          'Too much new email: some was not turned into tickets',
+          `The hourly limit on new tickets from email was reached (last from ${oneLine(outcome.from.slice(0, 100))}). Email over the limit is left in the support mailbox, marked as read. Please look there.`,
+        );
+      } else if (outcome.kind === 'reply') {
         await this.notifications.notify(
           outcome.followers.map((userId) => ({
             organisationId,
@@ -654,6 +692,12 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return {
+      automatic:
+        row.kind === 'auto_reply'
+          ? 'auto-replied'
+          : row.kind === 'closing'
+            ? 'auto-generated'
+            : undefined,
       to: row.to_addresses,
       cc: row.cc_addresses,
       subject: row.subject,

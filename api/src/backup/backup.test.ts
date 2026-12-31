@@ -511,6 +511,22 @@ describe.skipIf(!testDatabaseUrl || !tools)('backing up and restoring', { timeou
     );
   });
 
+  it('refuses a backup that holds a link', async () => {
+    const src = join(dir, 'linked');
+    await mkdir(src, { recursive: true });
+    await writeFile(join(src, 'manifest.json'), JSON.stringify({ format: 1 }));
+    await symlink('/etc', join(src, 'files'));
+    const packed = execFileSync('tar', ['--create', '--gzip', '--file=-', '-C', src, '.']);
+    const path = join(dir, 'linked.smbk');
+    await writeFile(
+      path,
+      await buffer(Readable.from([packed]).compose(await encryptStream(passphrase))),
+    );
+    const into = join(dir, 'unpacked-linked');
+    await expect(extractBackup(path, passphrase, into)).rejects.toThrow('links or special files');
+    expect(await readdir(into)).toEqual([]);
+  });
+
   it('unpacks only what it packed', async () => {
     const into = join(dir, 'unpacked');
     await extractBackup(

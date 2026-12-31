@@ -146,6 +146,32 @@ export async function verifyBackup(path: string, passphrase: string): Promise<vo
   );
 }
 
+/**
+ * A backup holds only folders and plain files. Anything else (a link could point outside the
+ * folder it is unpacked into, and the restore runs as root) means the file was not made by us.
+ */
+async function checkEntries(path: string, passphrase: string): Promise<void> {
+  const tar = spawn('tar', ['--list', '--verbose', '--ignore-zeros', '--file=-']);
+  let rest = '';
+  let odd = false;
+  const look = (line: string) => {
+    if (line && !line.startsWith('-') && !line.startsWith('d')) odd = true;
+  };
+  tar.stdout!.on('data', (chunk: Buffer) => {
+    const lines = (rest + chunk.toString()).split('\n');
+    rest = lines.pop()!.slice(0, 1);
+    lines.forEach(look);
+  });
+  const [fed, ended] = await Promise.allSettled([
+    pipeline(createReadStream(path), decryptStream(passphrase), createGunzip(), tar.stdin!),
+    finished(tar, 'tar'),
+  ]);
+  if (fed.status === 'rejected') throw fed.reason;
+  if (ended.status === 'rejected') throw ended.reason;
+  look(rest);
+  if (odd) throw new Error('This backup holds links or special files, so it was not unpacked.');
+}
+
 /** Unpacks a backup into a folder. Nothing on the server has been changed when this fails. */
 export async function extractBackup(
   path: string,
@@ -153,6 +179,7 @@ export async function extractBackup(
   into: string,
 ): Promise<Manifest> {
   await mkdir(into, { recursive: true });
+  await checkEntries(path, passphrase);
   // Read to the very end: tar otherwise stops at its own end mark and hangs up on the rest.
   const tar = spawn('tar', [
     '--extract',

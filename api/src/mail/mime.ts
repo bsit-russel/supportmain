@@ -101,6 +101,7 @@ function filePart(a: OutboundAttachment): Part {
 }
 
 export interface MimeInput {
+  automatic?: 'auto-generated' | 'auto-replied';
   from: string;
   to: string[];
   cc: string[];
@@ -140,6 +141,12 @@ export function buildMime(input: MimeInput): string {
     ...(input.inReplyTo ? [`In-Reply-To: ${oneLine(input.inReplyTo)}`] : []),
     ...(input.references && input.references.length > 0
       ? [fold('References', input.references.map(oneLine).join(' '))]
+      : []),
+    ...(input.automatic
+      ? [
+          `Auto-Submitted: ${input.automatic}`,
+          'X-Auto-Response-Suppress: OOF, AutoReply, DR, RN, NRN',
+        ]
       : []),
     'MIME-Version: 1.0',
     ...body.headers,

@@ -4,6 +4,21 @@ What changed in each release, newest first. Settings, Admin, Updates shows the e
 the installed version. Write one bullet per change. A bullet that starts with `Action:` is something
 the admin must do after updating (a recalculation, a setting to check) and is shown apart.
 
+## 0.1.3 - 2026-12-31
+
+- Security fixes. Update when you can.
+- A burst of email that arrived at the same moment no longer stops email-to-ticket.
+- Email can open at most 30 new tickets an hour from one sender and 200 an hour in all. Anything over stays in the support mailbox, and super admins get a notice.
+- Five wrong passwords or codes now lock out the address they came from. The whole account locks after 30, from however many addresses.
+- Asking for a password reset on an account that only signs in with Microsoft now sends a note saying to use "Sign in with Microsoft".
+- Only C-level and super admins can give someone the executive role.
+- Hourly rates and the price per kilometre are left out of the audit log for people who may not see rates.
+- Pictures from the web in a customer email load by themselves only when the writer is a customer contact whose mail the provider confirmed. On older messages, press Show pictures.
+- Automatic answers and system email are marked so that other mail systems don't reply to them.
+- Restores refuse a backup file that holds links.
+- Updated packages with known weaknesses.
+- Action: once 0.1.3 is installed, run `bash scripts/install.sh --update` on the server one time, even if you used that same command to update. It tightens the permissions of the folder that Update now uses, which an update cannot do itself.
+
 ## 0.1.2 - 2026-12-31
 
 - Security fixes. Update as soon as you can.

@@ -6,7 +6,7 @@ import type { AppConfig } from '../config/config';
 import { DB_POOL } from '../db/db.module';
 import { recordAudit } from '../audit/audit';
 import { withOrganisation } from '../db/tenant';
-import { clearFailedAttempts, MINUTES_LEFT_SQL, recordFailedAttempt } from './lockout';
+import { clearFailedAttempts, lockMinutesLeft, recordFailedAttempt } from './lockout';
 import {
   checkTotp,
   decryptSecret,
@@ -39,23 +39,31 @@ export class MfaService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
-  private async loadUser(client: PoolClient, userId: string): Promise<MfaUser> {
+  private async loadUser(
+    client: PoolClient,
+    session: ActiveSession,
+    ip: string | undefined,
+  ): Promise<MfaUser> {
     const { rows } = await client.query<MfaUser>(
-      `SELECT email, totp_secret, totp_enabled_at IS NOT NULL AS totp_enabled, totp_last_step,
-              ${MINUTES_LEFT_SQL} AS minutes_left
+      `SELECT email, totp_secret, totp_enabled_at IS NOT NULL AS totp_enabled, totp_last_step
        FROM users WHERE id = $1 FOR UPDATE`,
-      [userId],
+      [session.userId],
     );
     if (!rows[0]) throw new Error('User not found');
-    return rows[0];
+    const minutes = await lockMinutesLeft(client, session.userId, ip);
+    return { ...rows[0], minutes_left: minutes };
   }
 
   private async markVerified(client: PoolClient, sessionId: string): Promise<void> {
     await client.query('UPDATE sessions SET mfa_verified_at = now() WHERE id = $1', [sessionId]);
   }
 
-  private async wrongCode(client: PoolClient, session: ActiveSession): Promise<MfaResult<never>> {
-    const locked = await recordFailedAttempt(client, session.userId, this.config.lockout);
+  private async wrongCode(
+    client: PoolClient,
+    session: ActiveSession,
+    ip: string | undefined,
+  ): Promise<MfaResult<never>> {
+    const locked = await recordFailedAttempt(client, session.userId, this.config.lockout, ip);
     await this.audit(client, session, 'mfa.failed', locked ? { lockedNow: true } : {});
     return locked
       ? { status: 'locked', minutesLeft: this.config.lockout.lockoutMinutes }
@@ -83,7 +91,7 @@ export class MfaService {
    */
   async startSetup(session: ActiveSession): Promise<MfaResult<{ uri: string; secret: string }>> {
     return withOrganisation(this.pool, session.organisationId, async (client) => {
-      const user = await this.loadUser(client, session.userId);
+      const user = await this.loadUser(client, session, undefined);
       if (user.totp_enabled) {
         return {
           status: 'not_allowed',
@@ -107,21 +115,22 @@ export class MfaService {
   async confirmSetup(
     session: ActiveSession,
     code: string,
+    ip?: string,
   ): Promise<MfaResult<{ recoveryCodes: string[] }>> {
     return withOrganisation(this.pool, session.organisationId, async (client) => {
-      const user = await this.loadUser(client, session.userId);
+      const user = await this.loadUser(client, session, ip);
       if (user.totp_enabled || !user.totp_secret) {
         return { status: 'not_allowed', message: 'Start setting up the authenticator app first.' };
       }
       if (user.minutes_left !== null) return { status: 'locked', minutesLeft: user.minutes_left };
       const secret = decryptSecret(user.totp_secret, this.config.mfaEncryptionKey);
       const step = checkTotp(secret, user.email, code, null);
-      if (step === null) return this.wrongCode(client, session);
+      if (step === null) return this.wrongCode(client, session, ip);
       await client.query(
         'UPDATE users SET totp_enabled_at = now(), totp_last_step = $1 WHERE id = $2',
         [step, session.userId],
       );
-      await clearFailedAttempts(client, session.userId);
+      await clearFailedAttempts(client, session.userId, ip);
       const recoveryCodes = await replaceRecoveryCodes(
         client,
         session.organisationId,
@@ -140,9 +149,10 @@ export class MfaService {
   async verify(
     session: ActiveSession,
     code: string,
+    ip?: string,
   ): Promise<MfaResult<{ usedRecoveryCode: boolean }>> {
     return withOrganisation(this.pool, session.organisationId, async (client) => {
-      const user = await this.loadUser(client, session.userId);
+      const user = await this.loadUser(client, session, ip);
       if (!user.totp_enabled || !user.totp_secret) {
         return { status: 'not_allowed', message: 'Set up an authenticator app first.' };
       }
@@ -151,18 +161,18 @@ export class MfaService {
       let usedRecoveryCode = false;
       if (looksLikeRecoveryCode(code)) {
         usedRecoveryCode = await useRecoveryCode(client, session.userId, code);
-        if (!usedRecoveryCode) return this.wrongCode(client, session);
+        if (!usedRecoveryCode) return this.wrongCode(client, session, ip);
       } else {
         const secret = decryptSecret(user.totp_secret, this.config.mfaEncryptionKey);
         const lastStep = user.totp_last_step === null ? null : Number(user.totp_last_step);
         const step = checkTotp(secret, user.email, code, lastStep);
-        if (step === null) return this.wrongCode(client, session);
+        if (step === null) return this.wrongCode(client, session, ip);
         await client.query('UPDATE users SET totp_last_step = $1 WHERE id = $2', [
           step,
           session.userId,
         ]);
       }
-      await clearFailedAttempts(client, session.userId);
+      await clearFailedAttempts(client, session.userId, ip);
       await this.markVerified(client, session.sessionId);
       await this.audit(
         client,

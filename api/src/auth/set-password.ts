@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { Pool } from 'pg';
 import { withOrganisation } from '../db/tenant';
+import { clearAllFailures } from './lockout';
 import { hashPassword } from './passwords';
 
 /**
@@ -32,9 +33,10 @@ async function main(): Promise<void> {
     const hash = await hashPassword(password);
     const updated = await withOrganisation(pool, organisationId, async (client) => {
       const result = await client.query(
-        "UPDATE users SET password_hash = $1, status = 'active', failed_sign_ins = 0, locked_until = NULL WHERE email = $2",
+        "UPDATE users SET password_hash = $1, status = 'active', failed_sign_ins = 0, locked_until = NULL WHERE email = $2 RETURNING id",
         [hash, email],
       );
+      for (const row of result.rows as { id: string }[]) await clearAllFailures(client, row.id);
       return result.rowCount ?? 0;
     });
     console.log(updated ? `Password set for ${email}.` : `No user with the email ${email}.`);

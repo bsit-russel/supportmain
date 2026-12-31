@@ -6,6 +6,7 @@ import {
   type MailConnectorFactory,
   type OutboundMail,
   type SentMail,
+  type SeenFilter,
 } from './connector';
 import { senderVerified } from './sender-auth';
 import { GraphClient, GraphError, type FetchFn, type MicrosoftSettings } from './graph-client';
@@ -38,6 +39,14 @@ interface GraphAttachment {
   isInline?: boolean;
   contentId?: string | null;
 }
+
+/** Microsoft only lets an app add `x-` headers, so Auto-Submitted can't be set here. */
+export const automaticHeaders = () => [
+  { name: 'X-Auto-Response-Suppress', value: 'OOF, AutoReply, DR, RN, NRN' },
+];
+
+/** The most pages of already-handled mail one read goes through. */
+const MAX_PAGES = 200;
 
 /** Headers that decide whether an email is automatic or a reply (everything else is ignored). */
 const WANTED_HEADERS = new Set([
@@ -83,19 +92,29 @@ export class GraphMailbox implements MailboxConnector {
     await this.graph.json('GET', `${this.user}/mailFolders/inbox/messages?$top=1&$select=id`);
   }
 
-  async fetchNew(limit: number, since: Date): Promise<InboundMail[]> {
+  async fetchNew(limit: number, since: Date, seen?: SeenFilter): Promise<InboundMail[]> {
     const select =
       'id,internetMessageId,subject,from,sender,toRecipients,ccRecipients,body,receivedDateTime,hasAttachments,internetMessageHeaders';
-    const page = await this.graph.json<{ value: GraphMessage[] }>(
-      'GET',
+    let next: string | undefined =
       `${this.user}/mailFolders/inbox/messages?$filter=${encodeURIComponent(`receivedDateTime ge ${since.toISOString()}`)}` +
-        `&$orderby=${encodeURIComponent('receivedDateTime asc')}&$top=${limit}&$select=${select}`,
-      undefined,
-      // The text version of the body: Exchange turns the HTML into text for us.
-      { prefer: 'outlook.body-content-type="text"' },
-    );
+      `&$orderby=${encodeURIComponent('receivedDateTime asc')}&$top=${limit}&$select=${select}`;
     const mails: InboundMail[] = [];
-    for (const m of page.value) mails.push(await this.toMail(m));
+    // Further pages are read only while the ones so far hold mail already dealt with.
+    for (let pages = 0; next && mails.length < limit && pages < MAX_PAGES; pages++) {
+      const page: { value: GraphMessage[]; '@odata.nextLink'?: string } = await this.graph.json(
+        'GET',
+        next,
+        undefined,
+        // The text version of the body: Exchange turns the HTML into text for us.
+        { prefer: 'outlook.body-content-type="text"' },
+      );
+      const done = seen ? await seen(page.value.map((m) => m.id)) : new Set<string>();
+      for (const m of page.value) {
+        if (mails.length >= limit) break;
+        if (!done.has(m.id)) mails.push(await this.toMail(m));
+      }
+      next = page['@odata.nextLink'];
+    }
     return mails;
   }
 
@@ -207,6 +226,7 @@ export class GraphMailbox implements MailboxConnector {
       toRecipients: recipients(mail.to),
       ccRecipients: recipients(mail.cc),
     };
+    const headers = mail.automatic ? automaticHeaders() : null;
     let draft: { id: string; internetMessageId?: string } | null = null;
     if (mail.replyTo) {
       // Reply from the mailbox's copy of the earlier email, which carries the conversation's
@@ -215,16 +235,22 @@ export class GraphMailbox implements MailboxConnector {
       const replyFrom = async (id: string) => {
         try {
           // An id from another mailbox type (the provider was switched) is "malformed" (400).
-          const reply = await this.graph
-            .json<{ id: string }>(
-              'POST',
-              `${this.user}/messages/${encodeURIComponent(id)}/createReply`,
-              {},
-            )
-            .catch((error: unknown) => {
-              if (error instanceof GraphError && error.status === 400) return null;
-              throw error;
-            });
+          const create = (body: object) =>
+            this.graph
+              .json<{ id: string }>(
+                'POST',
+                `${this.user}/messages/${encodeURIComponent(id)}/createReply`,
+                body,
+              )
+              .catch((error: unknown) => {
+                if (error instanceof GraphError && error.status === 400) return null;
+                throw error;
+              });
+          // Headers can only be set while the draft is made. If they are refused, the reply
+          // still goes, threaded, without them.
+          const reply =
+            (headers ? await create({ message: { internetMessageHeaders: headers } }) : null) ??
+            (await create({}));
           if (!reply) return null;
           return await this.graph.json<{ id: string; internetMessageId?: string }>(
             'PATCH',
@@ -246,7 +272,11 @@ export class GraphMailbox implements MailboxConnector {
       }
     }
     const sending: { id: string; internetMessageId?: string } =
-      draft ?? (await this.graph.json('POST', `${this.user}/messages`, content));
+      draft ??
+      (await this.graph.json('POST', `${this.user}/messages`, {
+        ...content,
+        ...(headers ? { internetMessageHeaders: headers } : {}),
+      }));
     for (const a of mail.attachments) {
       await this.graph.request(
         'POST',

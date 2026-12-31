@@ -44,6 +44,23 @@ export function resetEmail(name: string, email: string, link: string) {
   return { subject, text, html };
 }
 
+/** For someone who asked for a reset but has no password: they sign in with Microsoft. */
+export function microsoftOnlyEmail(name: string, email: string) {
+  const subject = 'Signing in to SupportMain';
+  const lines = [
+    `Hello ${name},`,
+    `Someone (hopefully you) asked to reset the password for your SupportMain account, ${email}.`,
+    'Your account has no SupportMain password: choose "Sign in with Microsoft" on the sign-in page. For help with your Microsoft password, ask whoever looks after your Microsoft accounts.',
+    'If you didn’t ask for this, you can ignore this email.',
+    'SupportMain',
+  ];
+  return {
+    subject,
+    text: lines.join('\n\n'),
+    html: lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('\n'),
+  };
+}
+
 /**
  * The background job: creates a new reset link for one person and emails it. Runs inside
  * withOrganisation. If the email can't be sent, the link is rolled back and the job retried.
@@ -52,14 +69,18 @@ export async function sendPasswordResetEmail(
   client: PoolClient,
   userId: string,
   deps: { mailer: Mailer; deskHost: string },
+  /** An admin sent it: then someone without a password gets a link too, to set one. */
+  byAdmin = false,
 ): Promise<void> {
   const { rows } = await client.query<{
     organisation_id: string;
     email: string;
     display_name: string;
+    has_password: boolean;
     recent: boolean;
   }>(
     `SELECT u.organisation_id, u.email, u.display_name,
+            u.password_hash IS NOT NULL AS has_password,
             EXISTS (SELECT 1 FROM password_reset_tokens t
                     WHERE t.user_id = u.id
                       AND t.created_at > now() - make_interval(secs => $2)) AS recent
@@ -68,6 +89,16 @@ export async function sendPasswordResetEmail(
   );
   const user = rows[0];
   if (!user || user.recent) return;
+  // Self-service never gives a password to an account that signs in with Microsoft only: a
+  // password would get round Microsoft's sign-in rules for anyone holding the mailbox.
+  if (!user.has_password && !byAdmin) {
+    await deps.mailer.send({
+      from: (await loadMailSettings(client))?.mailboxAddress ?? undefined,
+      to: user.email,
+      ...microsoftOnlyEmail(user.display_name, user.email),
+    });
+    return;
+  }
 
   // A new link replaces any older ones.
   await client.query(
@@ -216,7 +247,7 @@ export async function isResetLinkUsable(pool: Pool, link: string): Promise<boole
       `SELECT 1 FROM password_reset_tokens t
        JOIN users u ON u.organisation_id = t.organisation_id AND u.id = t.user_id
        WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > now()
-         AND (u.status = 'active' OR (t.kind = 'invite' AND u.status = 'invited'))`,
+         AND ((t.kind <> 'invite' AND u.status = 'active') OR (t.kind = 'invite' AND u.status = 'invited'))`,
       [hashToken(parsed.token)],
     );
     return Boolean(rowCount);
@@ -247,7 +278,7 @@ export async function completePasswordReset(
        FROM password_reset_tokens t
        JOIN users u ON u.organisation_id = t.organisation_id AND u.id = t.user_id
        WHERE t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > now()
-         AND (u.status = 'active' OR (t.kind = 'invite' AND u.status = 'invited'))
+         AND ((t.kind <> 'invite' AND u.status = 'active') OR (t.kind = 'invite' AND u.status = 'invited'))
        FOR UPDATE OF t`,
       [hashToken(token)],
     );
@@ -264,6 +295,12 @@ export async function completePasswordReset(
               locked_until = CASE WHEN totp_enabled_at IS NULL THEN NULL ELSE locked_until END
        WHERE id = $2`,
       [await hashPassword(newPassword), row.user_id],
+    );
+    // The same as the account's count above: kept when there is an authenticator.
+    await client.query(
+      `DELETE FROM sign_in_failures f USING users u
+       WHERE u.id = f.user_id AND f.user_id = $1 AND u.totp_enabled_at IS NULL`,
+      [row.user_id],
     );
     await client.query(
       'UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL',

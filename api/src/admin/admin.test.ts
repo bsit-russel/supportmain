@@ -682,6 +682,20 @@ describe.skipIf(!testDatabaseUrl)('admin screens API', () => {
       await call('PATCH', `/tree/${nodes.get('Service Desk')}`, lerato, { name: 'Service Desk' });
     });
 
+    it('keeps the executive role for C-level and super admins to give', async () => {
+      const res = await call(
+        'POST',
+        `/tree/${nodes.get('Service Desk')}/roles`,
+        await as('lerato'),
+        {
+          userId: users.get('anika'),
+          role: 'executive',
+        },
+      );
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { message: string }).message).toContain('C-level');
+    });
+
     it('lets a lead choose leads and coordinators below them, but not for their own node', async () => {
       const lerato = await as('lerato');
       // One place at a time: Anika stops being a member while she coordinates.

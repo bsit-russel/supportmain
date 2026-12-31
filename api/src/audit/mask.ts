@@ -27,6 +27,22 @@ export function maskValue<T>(value: T): T {
   return value;
 }
 
+/** Detail keys that hold an amount charged: hourly rates and the price per kilometre. */
+const RATE_KEY = /hourlyRate|pricePerKm|rateCents/i;
+
+/** Takes charge-out rates out of an entry's details, for someone who may not see rates. */
+export function hideRates<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((v: unknown) => hideRates(v)) as T;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !RATE_KEY.test(key))
+        .map(([key, v]) => [key, hideRates(v)]),
+    ) as T;
+  }
+  return value;
+}
+
 /** Which of these people have been deleted. */
 export async function deletedUsers(
   client: PoolClient,
