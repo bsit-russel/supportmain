@@ -402,6 +402,8 @@ function storedHtml(ctx: InboundContext, mail: InboundMail, trimmed: boolean): s
   if (!mail.html?.trim() || mail.html.length > MAX_RAW_HTML) return null;
   try {
     let html = mail.html;
+    // One picture referred to over and over must not multiply into gigabytes.
+    let added = 0;
     const images = ctx.inlineImages ?? {};
     html = html.replace(
       /(\bsrc\s*=\s*["'])cid:([^"']{1,300})(["'])/gi,
@@ -413,7 +415,9 @@ function storedHtml(ctx: InboundContext, mail: InboundMail, trimmed: boolean): s
           // Not valid percent-encoding: use it as written.
         }
         const data = images[key.replace(/^<|>$/g, '')];
-        return data ? `${a}${data}${b}` : whole;
+        if (!data || added + data.length > MAX_RAW_HTML * 2) return whole;
+        added += data.length;
+        return `${a}${data}${b}`;
       },
     );
     if (trimmed) {

@@ -278,6 +278,7 @@ export class AdminService {
   ): Promise<void> {
     if (changes.email !== undefined) await this.confirmIfSuperAdmin(s, userId, password);
     let oldEmail: string | null = null;
+    let reinvite = false;
     await this.run(s.organisationId, async (client) => {
       const person = await this.person(client, userId);
       if (person.status === 'deleted') throw new NotFoundException('That person does not exist.');
@@ -307,7 +308,9 @@ export class AdminService {
         );
         await client.query('DELETE FROM desktop_pair_codes WHERE user_id = $1', [userId]);
         // Someone only invited so far has no account to warn about.
-        if (person.status !== 'invited') oldEmail = person.email;
+        // Their invitation went to the old address and no longer works: send a new one.
+        if (person.status === 'invited') reinvite = true;
+        else oldEmail = person.email;
         fields.push('email');
       }
       if (changes.displayName !== undefined && changes.displayName !== person.displayName) {
@@ -321,6 +324,9 @@ export class AdminService {
       if (fields.length)
         await this.log(client, s, 'user.updated', { type: 'user', id: userId }, { fields });
     });
+    if (reinvite) {
+      await sendOrganisationJob(this.boss, QUEUES.inviteEmail, s.organisationId, { userId });
+    }
     // The old address is told, so a change its owner didn't expect is noticed.
     if (oldEmail) {
       await sendOrganisationJob(this.boss, QUEUES.emailChangedEmail, s.organisationId, {

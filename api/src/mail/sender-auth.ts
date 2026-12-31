@@ -12,42 +12,57 @@
 const MAX_HEADER = 10_000;
 
 /**
- * The header's results, one string per method: comments in brackets are left out, and a
- * semicolon inside quotes or a comment doesn't split.
+ * The header's results, each as its words, with comments in brackets left out. Semicolons,
+ * spaces and brackets inside quotes don't count. Parts of the header come from the sender
+ * (their domain names and addresses), so anything that isn't laid out the way a provider
+ * writes it (an unclosed quote or bracket, a bracket in the middle of a word) returns null
+ * and the whole header is distrusted.
  */
-function resultParts(header: string): string[] {
-  const parts: string[] = [];
-  let current = '';
+function resultParts(header: string): string[][] | null {
+  const parts: string[][] = [[]];
+  let word = '';
   let depth = 0;
   let quoted = false;
+  const endWord = () => {
+    if (word) parts[parts.length - 1]!.push(word.toLowerCase());
+    word = '';
+  };
+  const boundary = (char: string | undefined) => char === undefined || /[\s;()]/.test(char);
   for (let i = 0; i < header.length; i++) {
     const char = header[i]!;
     if (char === '\\') {
-      if (depth === 0) current += char + (header[i + 1] ?? '');
+      if (depth === 0) word += char + (header[i + 1] ?? '');
       i += 1;
-      continue;
-    }
-    if (quoted) {
+    } else if (quoted) {
       if (char === '"') quoted = false;
-      if (depth === 0) current += char;
-    } else if (char === '(') {
-      depth += 1;
-    } else if (char === ')' && depth > 0) {
-      depth -= 1;
+      if (depth === 0) word += char;
     } else if (char === '"') {
       quoted = true;
-      if (depth === 0) current += char;
+      if (depth === 0) word += char;
+    } else if (char === '(') {
+      if (depth === 0) {
+        if (!boundary(header[i - 1])) return null;
+        endWord();
+      }
+      depth += 1;
+    } else if (char === ')') {
+      if (depth === 0) return null;
+      depth -= 1;
+      if (depth === 0 && !boundary(header[i + 1])) return null;
     } else if (depth === 0) {
       if (char === ';') {
-        parts.push(current);
-        current = '';
+        endWord();
+        parts.push([]);
+      } else if (/\s/.test(char)) {
+        endWord();
       } else {
-        current += char;
+        word += char;
       }
     }
   }
-  parts.push(current);
-  return parts.map((p) => p.trim().toLowerCase()).filter(Boolean);
+  if (quoted || depth !== 0) return null;
+  endWord();
+  return parts.filter((p) => p.length > 0);
 }
 
 interface MethodResult {
@@ -56,23 +71,31 @@ interface MethodResult {
   properties: Map<string, string>;
 }
 
-function methodResult(part: string): MethodResult | null {
-  const tokens = part.split(/\s+/);
-  const first = /^(spf|dkim|dmarc|compauth)=([a-z]+)$/.exec(tokens[0] ?? '');
+function methodResult(words: readonly string[]): MethodResult | null {
+  const first = /^(spf|dkim|dmarc|compauth)=([a-z]+)$/.exec(words[0] ?? '');
   if (!first) return null;
   const properties = new Map<string, string>();
-  for (const token of tokens.slice(1)) {
-    const equals = token.indexOf('=');
+  for (const word of words.slice(1)) {
+    const equals = word.indexOf('=');
     if (equals < 1) continue;
-    const key = token.slice(0, equals);
-    if (!properties.has(key)) properties.set(key, token.slice(equals + 1));
+    const key = word.slice(0, equals);
+    if (!properties.has(key)) properties.set(key, word.slice(equals + 1));
   }
   return { method: first[1]!, result: first[2]!, properties };
 }
 
+/**
+ * Microsoft's reasons for compauth=pass that mean the From domain itself was authenticated.
+ * The others rest on reverse DNS, a broken signature or a lookup that failed.
+ */
+const AUTHENTICATED_REASONS = new Set(['100', '101', '102', '109', '111', '115']);
+
 /** The domain of "@example.com", "user@example.com" or "example.com". */
-const domainPart = (value: string | undefined): string =>
-  (value ?? '').slice((value ?? '').lastIndexOf('@') + 1).replace(/\.$/, '');
+const domainPart = (value: string | undefined): string => {
+  const domain = (value ?? '').slice((value ?? '').lastIndexOf('@') + 1).replace(/\.$/, '');
+  // Only an ordinary domain name: nothing that could be read two ways.
+  return /^[\p{L}\p{N}_.-]+$/u.test(domain) ? domain : '';
+};
 
 /** The same domain, or one inside the other (mail.example.com signs for example.com). */
 function aligned(signed: string | undefined, from: string): boolean {
@@ -101,35 +124,41 @@ export function senderVerified(check: SenderCheck): boolean {
   const header = check.results ?? '';
   if (!header || header.length > MAX_HEADER) return false;
   const parts = resultParts(header);
+  if (!parts) return false;
   // Gmail signs its own results with its name; without it the header is the sender's own.
-  if (check.provider === 'google' && parts[0]?.split(/\s+/)[0] !== 'mx.google.com') return false;
+  if (check.provider === 'google' && parts[0]?.[0]?.toLowerCase() !== 'mx.google.com') return false;
   const all = parts.map(methodResult).filter((r): r is MethodResult => r !== null);
   const of = (method: string) => all.filter((r) => r.method === method);
 
+  const dmarc = of('dmarc');
+  // A verdict about some other From domain than the one we read means we read it differently.
+  if (
+    dmarc.some(
+      (r) => r.properties.has('header.from') && !aligned(r.properties.get('header.from'), from),
+    )
+  ) {
+    return false;
+  }
+  const compauth = of('compauth');
+  if (check.provider === 'microsoft' && compauth.some((r) => r.result === 'fail')) return false;
   // DMARC speaks about the From line itself, so where there is an answer it decides.
-  const dmarc = of('dmarc').filter((r) => ['pass', 'bestguesspass', 'fail'].includes(r.result));
-  if (dmarc.length > 0) {
-    return dmarc.every(
-      (r) => r.result !== 'fail' && aligned(r.properties.get('header.from'), from),
-    );
+  const decided = dmarc.filter((r) => ['pass', 'bestguesspass', 'fail'].includes(r.result));
+  if (decided.length > 0) {
+    return decided.every((r) => r.result !== 'fail' && r.properties.has('header.from'));
   }
   // The domain publishes no DMARC rule: a signature or sending server of that same domain.
+  // Gmail names the signer in header.i, Microsoft in header.d.
+  const signer = check.provider === 'google' ? 'header.i' : 'header.d';
   if (
-    of('dkim').some(
-      (r) =>
-        r.result === 'pass' &&
-        aligned(r.properties.get('header.d') ?? r.properties.get('header.i'), from),
-    ) ||
+    of('dkim').some((r) => r.result === 'pass' && aligned(r.properties.get(signer), from)) ||
     of('spf').some((r) => r.result === 'pass' && aligned(r.properties.get('smtp.mailfrom'), from))
   ) {
     return true;
   }
-  // Microsoft's own verdict; reasons starting with 1 mean the sender was authenticated.
   return (
     check.provider === 'microsoft' &&
-    of('compauth').some(
-      (r) => r.result === 'pass' && (r.properties.get('reason') ?? '').startsWith('1'),
-    ) &&
-    of('compauth').every((r) => r.result === 'pass')
+    compauth.some(
+      (r) => r.result === 'pass' && AUTHENTICATED_REASONS.has(r.properties.get('reason') ?? ''),
+    )
   );
 }

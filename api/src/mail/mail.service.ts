@@ -62,6 +62,7 @@ import {
   CLOSING_PLACEHOLDERS,
   htmlToText,
   isEmailAddress,
+  MAX_HTML_IN,
   normaliseBlockPattern,
   TEMPLATE_PLACEHOLDERS,
 } from './parse';
@@ -78,6 +79,8 @@ class ScanPendingError extends Error {
   }
 }
 const FETCH_AT_A_TIME = 50;
+/** The most parts of one email looked at for inline pictures. */
+const MAX_INLINE_PARTS = 50;
 /** An outgoing email is tried this many times, with a longer wait each time, then given up on. */
 const MAX_SEND_ATTEMPTS = 8;
 const MAX_BACKOFF_SECONDS = 30 * 60;
@@ -99,6 +102,34 @@ const GOOGLE_NOT_CONFIGURED =
 function describeError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   return text.slice(0, 500);
+}
+
+/** Text for one line: control characters become spaces. */
+function oneLine(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+}
+
+/**
+ * An email with the characters the database refuses (or that have no business in a name or
+ * subject) taken out, so one odd email can't fail every time it is tried.
+ */
+function withoutControlCharacters(mail: InboundMail): InboundMail {
+  const address = (a: InboundMail['from']) => ({
+    address: oneLine(a.address),
+    name: a.name === null ? null : oneLine(a.name),
+  });
+  const body = (value: string | null) =>
+    value === null ? null : value.split(String.fromCharCode(0)).join('');
+  return {
+    ...mail,
+    subject: oneLine(mail.subject.slice(0, 2000)),
+    from: address(mail.from),
+    to: mail.to.map(address),
+    cc: mail.cc.map(address),
+    text: body(mail.text),
+    html: body(mail.html),
+  };
 }
 
 interface OutboxRow {
@@ -295,7 +326,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     await this.tellAdmins(
       organisationId,
       'Could not turn an email into a ticket',
-      `An email from ${mail.from.address.slice(0, 100)} (“${mail.subject.slice(0, 80)}”) failed ${MAX_IMPORT_FAILURES} times and was left in the mailbox, marked as read. Please look at it there.`,
+      `An email from ${oneLine(mail.from.address.slice(0, 100))} (“${oneLine(mail.subject.slice(0, 80))}”) failed ${MAX_IMPORT_FAILURES} times and was left in the mailbox, marked as read. Please look at it there.`,
     );
   }
 
@@ -303,8 +334,9 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
   private async import(
     organisationId: string,
     settings: MailSettingsRow & { mailboxAddress: string },
-    mail: InboundMail,
+    received: InboundMail,
   ): Promise<InboundOutcome> {
+    const mail = withoutControlCharacters(received);
     // Mail that is going to be set aside never gets its files saved.
     const screened = await withOrganisation(this.pool, organisationId, (client) =>
       screenInbound(client, { organisationId, mailboxAddress: settings.mailboxAddress }, mail),
@@ -358,12 +390,14 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
   /** Small inline PNG, JPEG and GIF pictures, as data: addresses, for the email's HTML. */
   private async inlineImages(mail: InboundMail): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
-    if (!mail.html) return out;
+    // HTML this large isn't kept (see storedHtml), so it needs no pictures.
+    if (!mail.html || mail.html.length > MAX_HTML_IN) return out;
+    const html = mail.html.toLowerCase();
     let total = 0;
-    for (const a of mail.attachments) {
+    for (const a of mail.attachments.slice(0, MAX_INLINE_PARTS)) {
       if (!a.inline || !a.contentId) continue;
       // Only pictures the HTML actually refers to are fetched.
-      if (!mail.html.toLowerCase().includes(`cid:${a.contentId.toLowerCase()}`)) continue;
+      if (!html.includes(`cid:${a.contentId.toLowerCase()}`)) continue;
       const type = a.contentType.toLowerCase();
       if (!/^image\/(png|jpeg|jpg|gif)$/.test(type)) continue;
       if (a.size > MAX_INLINE_IMAGE || total + a.size > MAX_INLINE_TOTAL) continue;

@@ -1,9 +1,21 @@
+import { createHash } from 'node:crypto';
 import type { InboundMail } from './connector';
 import { parseReference, type Reference } from '../tickets/references';
 
+const MAX_MESSAGE_ID = 500;
+
 /** A Message-ID the way it is compared: no angle brackets, no spaces, lower case. */
 export function cleanMessageId(id: string): string {
-  return id.trim().replace(/^<|>$/g, '').trim().toLowerCase();
+  const clean = id
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .replace(/^<|>$/g, '')
+    .trim()
+    .toLowerCase();
+  if (clean.length <= MAX_MESSAGE_ID) return clean;
+  // Too long for the database's index: a fingerprint stands for it, on both sides of a match.
+  return `${createHash('sha256').update(clean).digest('hex')}@long-id.invalid`;
 }
 
 /** The IDs in a References or In-Reply-To header, oldest first. */

@@ -257,8 +257,11 @@ export async function completePasswordReset(
     if (problem) return { ok: false, message: problem };
 
     await client.query(
-      `UPDATE users SET password_hash = $1, failed_sign_ins = 0, locked_until = NULL,
-                        status = 'active'
+      // With an authenticator set up, a new password doesn't restart the count of wrong
+      // codes or end a lockout: otherwise a reset would buy more guesses at the code.
+      `UPDATE users SET password_hash = $1, status = 'active',
+              failed_sign_ins = CASE WHEN totp_enabled_at IS NULL THEN 0 ELSE failed_sign_ins END,
+              locked_until = CASE WHEN totp_enabled_at IS NULL THEN NULL ELSE locked_until END
        WHERE id = $2`,
       [await hashPassword(newPassword), row.user_id],
     );

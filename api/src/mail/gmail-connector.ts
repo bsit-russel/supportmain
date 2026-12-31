@@ -90,12 +90,16 @@ export function decodeHeaderText(value: string): string {
   );
 }
 
+const MAX_FROM_LINE = 2000;
+/** To and Cc lines longer than this are cut (far more addresses than a ticket takes). */
+const MAX_ADDRESS_HEADER = 100_000;
+
 /**
  * Splits an address header at the commas between addresses. A comma inside quotes, angle
  * brackets or a (comment) doesn't split, a backslash keeps the next character from closing a
  * quote or comment, and comments are dropped.
  */
-function splitAddresses(header: string): string[] {
+function splitAddresses(header: string, comments = true): string[] {
   const items: string[] = [];
   let current = '';
   let quoted = false;
@@ -114,7 +118,7 @@ function splitAddresses(header: string): string[] {
       continue;
     }
     if (char === '"') quoted = !quoted;
-    else if (!quoted && char === '(') {
+    else if (comments && !quoted && char === '(') {
       comment = 1;
       continue;
     } else if (!quoted && char === '<') angle = true;
@@ -126,6 +130,9 @@ function splitAddresses(header: string): string[] {
       current += char;
     }
   }
+  // A "(" that never closes is not a comment (a slip in a name): read it as ordinary text,
+  // so the address after it isn't lost.
+  if (comment > 0) return splitAddresses(header, false);
   items.push(current);
   return items.map((item) => item.trim()).filter(Boolean);
 }
@@ -134,7 +141,7 @@ function splitAddresses(header: string): string[] {
 export function parseAddressList(header: string | undefined): MailAddress[] {
   if (!header) return [];
   const result: MailAddress[] = [];
-  for (const text of splitAddresses(header)) {
+  for (const text of splitAddresses(header.slice(0, MAX_ADDRESS_HEADER))) {
     // The address is what stands in the last pair of angle brackets, when the item ends in one.
     const open = text.lastIndexOf('<');
     const inner = open === -1 ? null : text.slice(open + 1);
@@ -161,13 +168,20 @@ export function parseAddressList(header: string | undefined): MailAddress[] {
  * provider that checked it, so it is never treated as confirmed.
  */
 export function plainFromLine(headers: readonly string[]): boolean {
-  if (headers.length !== 1) return false;
+  // No genuine From line is anywhere near this long, and the checks below assume so.
+  if (headers.length !== 1 || headers[0]!.length > MAX_FROM_LINE) return false;
   const items = splitAddresses(headers[0]!);
   if (items.length !== 1) return false;
   // Outside quotes there may be one pair of angle brackets at most.
   const bare = items[0]!.replace(/"(?:\\.|[^"\\])*"/g, '""');
   const count = (char: string) => bare.split(char).length - 1;
-  if (count('"') % 2 !== 0 || count('<') !== count('>') || count('<') > 1) return false;
+  if (
+    count('"') % 2 !== 0 ||
+    count('(') !== count(')') ||
+    count('<') !== count('>') ||
+    count('<') > 1
+  )
+    return false;
   return count('<') === 1 ? bare.endsWith('>') : count('@') === 1 && !/\s/.test(bare);
 }
 
@@ -341,7 +355,7 @@ export class GmailMailbox implements MailboxConnector {
       from: from ?? { address: '', name: null },
       to: parseAddressList(all['to']),
       cc: parseAddressList(all['cc']),
-      subject: decodeHeaderText(all['subject'] ?? ''),
+      subject: decodeHeaderText((all['subject'] ?? '').slice(0, 4000)),
       text: html === null ? (text ?? '') : text,
       html,
       headers,

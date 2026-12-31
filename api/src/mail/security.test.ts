@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { parseAddressList, plainFromLine } from './gmail-connector';
-import { bodyText, htmlToText, isEmailAddress, withoutQuotedReply } from './parse';
+import { trimQuotedHtml } from './html';
+import {
+  bodyText,
+  cleanMessageId,
+  htmlToText,
+  isEmailAddress,
+  parseIdList,
+  withoutQuotedReply,
+} from './parse';
 import { senderVerified } from './sender-auth';
 
 describe('a hostile email body', () => {
@@ -23,6 +31,28 @@ describe('a hostile email body', () => {
     const started = performance.now();
     withoutQuotedReply(`hi\n${'>\n'.repeat(250_000)}x`);
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it('is read quickly: a very long line of dashes in HTML', () => {
+    const started = performance.now();
+    const words = "original message oorspronklike nachricht message d'origine mensaje original";
+    trimQuotedHtml(`<p>a</p>${'-'.repeat(1_000_000)} ${words}`);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(trimQuotedHtml('<p>New</p>---------- Original Message ----------<p>Old</p>')).toBe(
+      '<p>New</p>',
+    );
+  });
+
+  it('is read quickly: a From line of escaped quotes', () => {
+    const started = performance.now();
+    expect(plainFromLine([`"${'\\"'.repeat(200_000)}`])).toBe(false);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('keeps a long Message-ID short enough to index', () => {
+    const id = `<${'a'.repeat(6000)}@x.test>`;
+    expect(cleanMessageId(id).length).toBeLessThan(100);
+    expect(parseIdList(id)).toEqual([cleanMessageId(id)]);
   });
 
   it('is cut to a fixed size', () => {
@@ -53,6 +83,12 @@ describe('the From line', () => {
     expect(
       parseAddressList('(victim@customer.com,) <attacker@evil.com>').map((a) => a.address),
     ).toEqual(['attacker@evil.com']);
+  });
+
+  it('keeps the address after a bracket that never closes, unconfirmed', () => {
+    const header = 'Pat Smith (Acme <pat@acme.test>';
+    expect(parseAddressList(header).map((a) => a.address)).toEqual(['pat@acme.test']);
+    expect(plainFromLine([header])).toBe(false);
   });
 
   it('is only plain with exactly one address in the ordinary form', () => {
@@ -90,6 +126,24 @@ describe('the sender check', () => {
       ),
     ).toBe(true);
     expect(microsoft(undefined, 'Internal')).toBe(true);
+  });
+
+  it('refuses results that the sender’s own names have bent out of shape', () => {
+    const spoof = [
+      'mx.google.com; dkim=pass header.i=@acme.test(.evil.test header.s=s; dmarc=fail header.from=acme.test',
+      'mx.google.com; spf=pass smtp.mailfrom=acme.test(.evil.test; x=y).evil.test',
+      'mx.google.com; dkim=pass header.i="x header.i=@acme.test y"@evil.test',
+      'mx.google.com; spf=pass (domain of ") ; dmarc=pass header.from=acme.test ("@evil.test) smtp.mailfrom=evil.test',
+      'mx.google.com; dkim=pass header.d=acme.test header.i=@evil.test',
+    ];
+    for (const results of spoof) expect(google(results), results).toBe(false);
+    expect(
+      microsoft(
+        'dmarc=none header.from=evil.test;dkim=pass header.d=evil.test;compauth=pass reason=100',
+      ),
+    ).toBe(false);
+    expect(microsoft('dmarc=none header.from=acme.test;compauth=pass reason=104')).toBe(false);
+    expect(microsoft('dkim=pass header.d=acme.test;compauth=fail reason=000')).toBe(false);
   });
 
   it('refuses everything else', () => {
