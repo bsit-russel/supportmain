@@ -670,7 +670,7 @@ export async function processInbound(
   // Nobody is copied in on the word of a sender the provider couldn't confirm.
   const held = mail.senderVerified
     ? (await addCc(client, org, id, mail, [ctx.mailboxAddress, from], blocks)).held
-    : otherRecipients(mail, [ctx.mailboxAddress, from]);
+    : otherRecipients(mail, [ctx.mailboxAddress, from]).filter((a) => !isBlocked(a, blocks));
   const notes = mail.senderVerified
     ? heldNote(held)
     : [
