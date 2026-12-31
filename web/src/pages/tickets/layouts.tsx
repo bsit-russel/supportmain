@@ -33,7 +33,7 @@ import { AttachmentFlag } from '@/components/attachment-flag';
 import { referenceLabel } from '@/lib/reference';
 import { formatMinutes } from '@/lib/time';
 import { KindBadge } from '@/components/kind-badge';
-import { UnreadNote } from '@/components/unread-note';
+import { UNREAD_NUMBER, UnreadNote } from '@/components/unread-note';
 import { PriorityText } from '@/components/priority-text';
 import { ProgressBar } from '@/components/progress-bar';
 import {
@@ -285,7 +285,7 @@ export function CardList({ tickets, labels, selected, onToggle, row, editable }:
                     }}
                     className={cn(
                       'font-mono text-xs hover:text-foreground hover:underline',
-                      t.unread ? 'font-bold text-foreground' : 'text-muted-foreground',
+                      t.unread ? UNREAD_NUMBER : 'text-muted-foreground',
                     )}
                   >
                     {referenceLabel(t.reference)}
@@ -364,7 +364,7 @@ function cell(t: TicketView, c: TicketColumn, labels: Map<string, string>) {
               e.preventDefault();
               navigate(`/tickets/${t.reference}`);
             }}
-            className={cn('font-mono text-xs hover:underline', t.unread && 'font-bold')}
+            className={cn('font-mono text-xs hover:underline', t.unread && UNREAD_NUMBER)}
           >
             {referenceLabel(t.reference)}
           </a>

@@ -56,7 +56,7 @@ import { NewTaskButton } from './tasks';
 import { UpcomingPanel } from './upcoming';
 import { ViewMenu } from './view-menu';
 import { AttachmentFlag } from '@/components/attachment-flag';
-import { UnreadNote } from '@/components/unread-note';
+import { UNREAD_NUMBER, UnreadNote } from '@/components/unread-note';
 import { referenceLabel } from '@/lib/reference';
 
 interface View {
@@ -166,7 +166,7 @@ function TicketRow({
           }}
           className={cn(
             'font-mono text-xs hover:text-foreground hover:underline',
-            ticket.unread ? 'font-bold text-foreground' : 'text-muted-foreground',
+            ticket.unread ? UNREAD_NUMBER : 'text-muted-foreground',
           )}
         >
           {referenceLabel(ticket.reference)}
