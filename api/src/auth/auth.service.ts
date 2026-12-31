@@ -146,7 +146,9 @@ export class AuthService {
         await audit('sign_in.failed', { reason: 'invitation_not_accepted' });
         return invalid;
       }
-      await clearFailedAttempts(client, user.id);
+      // With an authenticator set up, the count of wrong tries is only cleared once the code is
+      // right too; otherwise typing the password again would give endless guesses at the code.
+      if (!user.totp_enabled) await clearFailedAttempts(client, user.id);
       await audit('sign_in.succeeded');
       const cookie = await createSession(
         client,

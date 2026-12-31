@@ -40,6 +40,7 @@ export class FakeMailbox implements MailboxConnector {
       text: '',
       html: null,
       headers: {},
+      senderVerified: true,
       receivedAt: new Date(),
       attachments: [],
       ...mail,

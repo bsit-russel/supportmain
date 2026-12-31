@@ -59,6 +59,7 @@ const AUTO_REPLY_PER_HOUR = 60;
 /** What a stranger typed, made safe to repeat in an email: no links, no line breaks, short. */
 export function plainEcho(text: string): string {
   return text
+    .slice(0, 1000)
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\b(?:https?:\/\/|www\.)\S*/gi, '')
     .replace(/\S+\.(?:com|net|org|co|za|io|ru|xyz|top)\b\S*/gi, '')

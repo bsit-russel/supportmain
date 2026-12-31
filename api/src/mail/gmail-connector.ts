@@ -8,6 +8,7 @@ import {
   type OutboundMail,
   type SentMail,
 } from './connector';
+import { senderVerified } from './sender-auth';
 import {
   GOOGLE_ENDPOINTS,
   GoogleClient,
@@ -41,6 +42,7 @@ interface GmailMessage {
 
 /** Headers that decide whether an email is automatic or a reply (everything else is ignored). */
 const WANTED_HEADERS = new Set([
+  'authentication-results',
   'auto-submitted',
   'precedence',
   'x-auto-response-suppress',
@@ -88,16 +90,34 @@ export function decodeHeaderText(value: string): string {
   );
 }
 
-/** Splits `"Smith, Ann" <ann@x.test>, bob@y.test` into addresses (commas inside quotes or brackets stay). */
-export function parseAddressList(header: string | undefined): MailAddress[] {
-  if (!header) return [];
+/**
+ * Splits an address header at the commas between addresses. A comma inside quotes, angle
+ * brackets or a (comment) doesn't split, a backslash keeps the next character from closing a
+ * quote or comment, and comments are dropped.
+ */
+function splitAddresses(header: string): string[] {
   const items: string[] = [];
   let current = '';
   let quoted = false;
   let angle = false;
-  for (const char of header) {
+  let comment = 0;
+  for (let i = 0; i < header.length; i++) {
+    const char = header[i]!;
+    if (char === '\\' && (quoted || comment > 0)) {
+      if (comment === 0) current += char + (header[i + 1] ?? '');
+      i += 1;
+      continue;
+    }
+    if (comment > 0) {
+      if (char === '(') comment += 1;
+      else if (char === ')') comment -= 1;
+      continue;
+    }
     if (char === '"') quoted = !quoted;
-    else if (!quoted && char === '<') angle = true;
+    else if (!quoted && char === '(') {
+      comment = 1;
+      continue;
+    } else if (!quoted && char === '<') angle = true;
     else if (!quoted && char === '>') angle = false;
     if (char === ',' && !quoted && !angle) {
       items.push(current);
@@ -107,23 +127,48 @@ export function parseAddressList(header: string | undefined): MailAddress[] {
     }
   }
   items.push(current);
+  return items.map((item) => item.trim()).filter(Boolean);
+}
+
+/** Splits `"Smith, Ann" <ann@x.test>, bob@y.test` into addresses. */
+export function parseAddressList(header: string | undefined): MailAddress[] {
+  if (!header) return [];
   const result: MailAddress[] = [];
-  for (const item of items) {
-    const text = item.trim();
-    if (!text) continue;
-    const bracket = /^(.*)<([^<>]*)>\s*$/.exec(text);
-    const address = (bracket ? bracket[2]! : text).trim();
-    const name = bracket
-      ? decodeHeaderText(
-          bracket[1]!
-            .trim()
-            .replace(/^"(.*)"$/, '$1')
-            .replace(/\\(.)/g, '$1'),
-        ).trim()
-      : '';
+  for (const text of splitAddresses(header)) {
+    // The address is what stands in the last pair of angle brackets, when the item ends in one.
+    const open = text.lastIndexOf('<');
+    const inner = open === -1 ? null : text.slice(open + 1);
+    const bracket = inner !== null && inner.indexOf('>') === inner.length - 1 ? inner : null;
+    const address = (bracket === null ? text : bracket.slice(0, -1)).trim();
+    const name =
+      bracket === null
+        ? ''
+        : decodeHeaderText(
+            text
+              .slice(0, open)
+              .trim()
+              .replace(/^"(.*)"$/, '$1')
+              .replace(/\\(.)/g, '$1'),
+          ).trim();
     if (address.includes('@')) result.push({ address, name: name || null });
   }
   return result;
+}
+
+/**
+ * Whether the From line names exactly one sender in the ordinary form. Anything else (two
+ * addresses, a second From line, stray brackets or quotes) may be read differently by the
+ * provider that checked it, so it is never treated as confirmed.
+ */
+export function plainFromLine(headers: readonly string[]): boolean {
+  if (headers.length !== 1) return false;
+  const items = splitAddresses(headers[0]!);
+  if (items.length !== 1) return false;
+  // Outside quotes there may be one pair of angle brackets at most.
+  const bare = items[0]!.replace(/"(?:\\.|[^"\\])*"/g, '""');
+  const count = (char: string) => bare.split(char).length - 1;
+  if (count('"') % 2 !== 0 || count('<') !== count('>') || count('<') > 1) return false;
+  return count('<') === 1 ? bare.endsWith('>') : count('@') === 1 && !/\s/.test(bare);
 }
 
 const headerMap = (headers: GmailHeader[] | undefined): Record<string, string> => {
@@ -270,7 +315,7 @@ export class GmailMailbox implements MailboxConnector {
           : { text: null, html: content };
       }
       if (!named && !part.body?.attachmentId && !part.body?.data) return { text: null, html: null };
-      const contentId = own['content-id']?.replace(/^\s*<|>\s*$/g, '') || null;
+      const contentId = own['content-id']?.trim().replace(/^<|>$/g, '') || null;
       attachments.push({
         name: part.filename ? decodeHeaderText(part.filename) : 'file',
         contentType: type || 'application/octet-stream',
@@ -285,6 +330,9 @@ export class GmailMailbox implements MailboxConnector {
     };
     const { text, html } = m.payload ? await walk(m.payload) : { text: null, html: null };
     const from = parseAddressList(all['from'])[0] ?? parseAddressList(all['sender'])[0];
+    const fromLines = (m.payload?.headers ?? [])
+      .filter((h) => h.name.toLowerCase() === 'from')
+      .map((h) => h.value);
     return {
       providerId: m.id,
       internetMessageId: all['message-id'] ? angle(all['message-id'].trim()) : null,
@@ -297,6 +345,13 @@ export class GmailMailbox implements MailboxConnector {
       text: html === null ? (text ?? '') : text,
       html,
       headers,
+      senderVerified:
+        plainFromLine(fromLines) &&
+        senderVerified({
+          provider: 'google',
+          from: from?.address ?? '',
+          results: all['authentication-results'],
+        }),
       receivedAt: new Date(Number(m.internalDate) || Date.now()),
       attachments,
     };

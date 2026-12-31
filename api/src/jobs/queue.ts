@@ -20,6 +20,8 @@ export const QUEUES = {
   passwordResetEmail: 'password-reset-email',
   /** Creates an invitation link and emails it. */
   inviteEmail: 'invite-email',
+  /** Tells the old address that an account's email address was changed. */
+  emailChangedEmail: 'email-changed-email',
 } as const;
 
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];

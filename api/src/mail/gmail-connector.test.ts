@@ -102,6 +102,7 @@ describe('Gmail connector: reading', () => {
       html: '<p>The printer is <b>broken</b></p>',
     });
     expect(mail!.headers).toEqual({
+      'authentication-results': expect.stringContaining('mx.google.com'),
       'auto-submitted': 'auto-replied',
       'in-reply-to': '<prev@support.test>',
       references: '<first@support.test> <prev@support.test>',

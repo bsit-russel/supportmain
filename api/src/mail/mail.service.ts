@@ -49,6 +49,7 @@ import {
   type OutboundMail,
 } from './connector';
 import {
+  mailKey,
   processInbound,
   screenInbound,
   type InboundOutcome,
@@ -124,7 +125,6 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Mail');
   private timer: ReturnType<typeof setInterval> | undefined;
   private running = false;
-  private readonly importFailures = new Map<string, number>();
 
   constructor(
     @Inject(DB_POOL) private readonly pool: Pool,
@@ -219,28 +219,32 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     let safeUpTo: Date | null = null;
     let blocked = false;
     for (const mail of mails) {
+      const key = mailKey(mail);
+      // Counted before the email is touched, so one that hangs or crashes the server is still
+      // counted and, after a few starts, set aside instead of being read for ever.
+      const attempt = await this.countAttempt(organisationId, key);
+      if (attempt > MAX_IMPORT_FAILURES) {
+        await this.setAside(organisationId, connector, mail);
+        if (!blocked) safeUpTo = mail.receivedAt;
+        continue;
+      }
       try {
         const outcome = await this.import(organisationId, settings, mail);
         await connector.markProcessed(mail.providerId).catch(() => undefined);
-        this.importFailures.delete(mail.providerId);
+        await this.clearAttempts(organisationId, key);
         if (outcome.kind === 'ticket' || outcome.kind === 'reply') imported += 1;
         if (!blocked) safeUpTo = mail.receivedAt;
         await this.tell(organisationId, outcome);
       } catch (error) {
-        if (error instanceof MailThrottledError) throw error;
-        const failures = (this.importFailures.get(mail.providerId) ?? 0) + 1;
-        this.importFailures.set(mail.providerId, failures);
-        this.log.warn(`Could not import an email (try ${failures}): ${describeError(error)}`);
-        if (failures >= MAX_IMPORT_FAILURES) {
-          // Set it aside so it stops blocking the mailbox, and make sure a person looks at it.
-          this.importFailures.delete(mail.providerId);
-          await connector.markProcessed(mail.providerId).catch(() => undefined);
+        if (error instanceof MailThrottledError) {
+          // The mailbox asked us to wait: not the email's fault.
+          await this.clearAttempts(organisationId, key);
+          throw error;
+        }
+        this.log.warn(`Could not import an email (try ${attempt}): ${describeError(error)}`);
+        if (attempt >= MAX_IMPORT_FAILURES) {
+          await this.setAside(organisationId, connector, mail);
           if (!blocked) safeUpTo = mail.receivedAt;
-          await this.tellAdmins(
-            organisationId,
-            'Could not turn an email into a ticket',
-            `An email from ${mail.from.address} (“${mail.subject.slice(0, 80)}”) failed ${MAX_IMPORT_FAILURES} times and was left in the mailbox, marked as read. Please look at it there.`,
-          );
         } else {
           blocked = true;
         }
@@ -258,6 +262,41 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
       );
     }
     return imported;
+  }
+
+  private countAttempt(organisationId: string, key: string): Promise<number> {
+    return withOrganisation(this.pool, organisationId, async (client) => {
+      const { rows } = await client.query<{ attempts: number }>(
+        `INSERT INTO mail_import_attempts (organisation_id, internet_message_id, attempts)
+         VALUES ($1, $2, 1)
+         ON CONFLICT (organisation_id, internet_message_id)
+         DO UPDATE SET attempts = mail_import_attempts.attempts + 1, updated_at = now()
+         RETURNING attempts`,
+        [organisationId, key],
+      );
+      return rows[0]!.attempts;
+    });
+  }
+
+  private async clearAttempts(organisationId: string, key: string): Promise<void> {
+    await withOrganisation(this.pool, organisationId, (client) =>
+      client.query('DELETE FROM mail_import_attempts WHERE internet_message_id = $1', [key]),
+    );
+  }
+
+  /** Takes an email that can't be imported out of the way, and makes sure a person looks at it. */
+  private async setAside(
+    organisationId: string,
+    connector: MailboxConnector,
+    mail: InboundMail,
+  ): Promise<void> {
+    await connector.markProcessed(mail.providerId).catch(() => undefined);
+    await this.clearAttempts(organisationId, mailKey(mail));
+    await this.tellAdmins(
+      organisationId,
+      'Could not turn an email into a ticket',
+      `An email from ${mail.from.address.slice(0, 100)} (“${mail.subject.slice(0, 80)}”) failed ${MAX_IMPORT_FAILURES} times and was left in the mailbox, marked as read. Please look at it there.`,
+    );
   }
 
   /** Screens the email, saves its files, then the email itself (one transaction). */

@@ -39,6 +39,8 @@ export interface InboundMail {
   html: string | null;
   /** Header names in lower case. Only the few that decide whether it is an automatic email. */
   headers: Record<string, string>;
+  /** The provider confirmed that the From line is genuine (see sender-auth.ts). */
+  senderVerified: boolean;
   receivedAt: Date;
   attachments: InboundAttachment[];
 }

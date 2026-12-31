@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
+import { mailKey } from './inbound';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../app.module';
 import { createSession, SESSION_COOKIE } from '../auth/sessions';
@@ -803,6 +804,66 @@ describe.skipIf(!testDatabaseUrl)('email to ticket', () => {
       const messages = await messagesOf(project.reference);
       expect(messages.map((m) => m.body)).toContain('Friday works for us.');
       expect(await ticketOf(project.reference)).toMatchObject({ kind: 'project' });
+    });
+  });
+
+  describe('a sender the provider could not confirm, or an outside address', () => {
+    const forged = { senderVerified: false };
+    let ref: string;
+
+    beforeAll(async () => {
+      await receive(CUSTOMER, 'Salary system', 'A private question.');
+      ref = (await give((await newestTicket()).reference)).reference;
+    });
+
+    it('never adds a forged email to the ticket, or anyone to its Cc', async () => {
+      const before = await ticketCount();
+      await receive(CUSTOMER, `Re: [${ref}] Salary system`, 'Send it to me too.', {
+        ...forged,
+        cc: [{ address: 'attacker@evil.test', name: null }],
+      });
+      expect(await ticketCount()).toBe(before + 1);
+      expect((await ticketOf(ref)).cc).toEqual([]);
+      const made = await newestTicket();
+      expect(made.cc).toEqual([]);
+      const body = (await messagesOf(made.reference))[0]!.body;
+      expect(body).toContain('Sender not verified');
+      expect(body).toContain(`#${ref}`);
+      expect(body).toContain('attacker@evil.test');
+    });
+
+    it('does not let a colleague in by guessing the number', async () => {
+      const before = await ticketCount();
+      await receive('nosy@acme.test', `[${ref}]`, 'Let me see.');
+      expect(await ticketCount()).toBe(before + 1);
+      expect((await ticketOf(ref)).cc).toEqual([]);
+    });
+
+    it('copies in a colleague on a reply, but only names an outside address', async () => {
+      await receive(CUSTOMER, `Re: [${ref}] Salary system`, 'Adding two people.', {
+        cc: [
+          { address: 'lead@acme.test', name: null },
+          { address: 'consultant@elsewhere.test', name: null },
+        ],
+      });
+      expect((await ticketOf(ref)).cc.map((c) => c.email)).toEqual(['lead@acme.test']);
+      const last = (await messagesOf(ref)).at(-1)!;
+      expect(last.body).toContain('Adding two people.');
+      expect(last.body).toContain('Also sent to: consultant@elsewhere.test');
+    });
+
+    it('sets an email aside that was already tried too often, such as one that hung the server', async () => {
+      const delivered = box.deliver({ from: { address: CUSTOMER, name: null }, subject: 'Poison' });
+      await db.pool.query(
+        `INSERT INTO mail_import_attempts (organisation_id, internet_message_id, attempts)
+         VALUES ($1, $2, 5)`,
+        [ORG, mailKey(delivered)],
+      );
+      const before = await ticketCount();
+      await sweep();
+      expect(await ticketCount()).toBe(before);
+      expect(box.unread().map((m) => m.subject)).not.toContain('Poison');
+      expect(await sql('SELECT 1 FROM mail_import_attempts')).toEqual([]);
     });
   });
 

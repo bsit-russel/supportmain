@@ -1,6 +1,10 @@
 import type { PgBoss } from 'pg-boss';
 import type { Pool } from 'pg';
-import { sendInviteEmail, sendPasswordResetEmail } from '../auth/password-reset';
+import {
+  sendEmailChangedNotice,
+  sendInviteEmail,
+  sendPasswordResetEmail,
+} from '../auth/password-reset';
 import type { Mailer } from '../mail/mailer';
 import { workOrganisationJobs } from './jobs';
 import { QUEUES } from './queue';
@@ -36,5 +40,12 @@ export async function registerHandlers(boss: PgBoss, pool: Pool, deps: HandlerDe
     QUEUES.inviteEmail,
     async (client, data) =>
       sendInviteEmail(client, data.userId, { mailer: deps.mailer, ...(await deps.resolve()) }),
+  );
+  await workOrganisationJobs<{ userId: string; oldEmail: string }>(
+    boss,
+    pool,
+    QUEUES.emailChangedEmail,
+    async (client, data) =>
+      sendEmailChangedNotice(client, data.userId, data.oldEmail, { mailer: deps.mailer }),
   );
 }

@@ -77,6 +77,8 @@ export type InboundOutcome =
 
 const MAX_BODY = 50_000;
 const MAX_SUBJECT = 300;
+/** The most people an incoming email can put on a ticket (the same limit as for agents). */
+const MAX_COPIED_IN = 10;
 const CLOSED = ['resolved', 'closed_no_response', 'merged', 'cancelled'];
 /** A customer's reply moves these to In progress. */
 const WAKE_ON_REPLY = ['new', 'pending', 'on_hold'];
@@ -117,6 +119,10 @@ export function otherRecipients(mail: InboundMail, exclude: readonly string[]): 
   return result;
 }
 
+/**
+ * Puts the other people on the email on the ticket, so they get its replies. `trusted` says
+ * which may be added without an agent looking; the rest are returned to be named in the message.
+ */
 async function addCc(
   client: PoolClient,
   organisationId: string,
@@ -124,18 +130,43 @@ async function addCc(
   mail: InboundMail,
   exclude: readonly string[],
   blocks: readonly string[],
-): Promise<void> {
+  trusted: (address: string) => Promise<boolean>,
+): Promise<{ added: number; held: string[] }> {
   const names = new Map(
     [...mail.to, ...mail.cc].map((a) => [a.address.trim().toLowerCase(), a.name] as const),
   );
+  const existing = await client.query<{ email: string }>(
+    'SELECT lower(email::text) AS email FROM ticket_cc WHERE work_item_id = $1',
+    [workItemId],
+  );
+  const onTicket = new Set(existing.rows.map((r) => r.email));
+  const held: string[] = [];
+  let added = 0;
   for (const address of otherRecipients(mail, exclude)) {
-    if (isBlocked(address, blocks)) continue;
+    if (onTicket.has(address) || isBlocked(address, blocks)) continue;
+    if (onTicket.size >= MAX_COPIED_IN || !(await trusted(address))) {
+      held.push(address);
+      continue;
+    }
     await client.query(
       `INSERT INTO ticket_cc (organisation_id, work_item_id, email, display_name)
        VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
       [organisationId, workItemId, address, names.get(address)?.trim() || null],
     );
+    onTicket.add(address);
+    added += 1;
   }
+  return { added, held };
+}
+
+/** The line that tells the agent who else was on an email but was not copied in. */
+function heldNote(held: readonly string[]): string[] {
+  if (held.length === 0) return [];
+  const shown = held.slice(0, MAX_COPIED_IN).join(', ');
+  const more = held.length > MAX_COPIED_IN ? ` and ${held.length - MAX_COPIED_IN} more` : '';
+  return [
+    `[Also sent to: ${shown}${more}. Not added to Cc: add them in the reply box if they should get replies.]`,
+  ];
 }
 
 interface Thread {
@@ -181,7 +212,12 @@ async function loadThread(client: PoolClient, start: string): Promise<Thread | n
   if (!row) return null;
   return { ...row, reference: await currentReference(client, id) };
 }
-/** The ticket an email belongs to: by the email's own reply headers first, then by the number in its subject. */
+/**
+ * The ticket an email belongs to: by the email's own reply headers first, then by the number in
+ * its subject. A reply header names an email the sender must have received, so a colleague of
+ * the requester may use it; a subject number can be guessed, so on a service ticket only the
+ * people already on it may. A project ticket belongs to its company, so either way will do.
+ */
 async function findThread(
   client: PoolClient,
   mail: InboundMail,
@@ -204,7 +240,7 @@ async function findThread(
       if (!hit) continue;
       // Whether the sender belongs is judged on the ticket the mail would land on.
       const target = await followMerge(client, hit.work_item_id);
-      if (await belongsTo(client, target, senderEmail, senderCompany)) {
+      if (await belongsTo(client, target, senderEmail, senderCompany, true)) {
         return loadThread(client, target);
       }
     }
@@ -214,37 +250,80 @@ async function findThread(
   const found = await findByReference(client, ref);
   if (!found) return null;
   const target = await followMerge(client, found.workItemId);
-  return (await belongsTo(client, target, senderEmail, senderCompany))
+  return (await belongsTo(client, target, senderEmail, senderCompany, false))
     ? loadThread(client, target)
     : null;
 }
 
 /**
- * Whether the sender is already part of the ticket: its requester, someone copied in, or a
- * colleague of the requester. A message ID or a number in a subject can be copied or typed by
- * anyone, so only these people can write into a ticket (and be copied on its replies).
+ * Whether the sender is already part of the ticket: its requester, someone copied in or named
+ * as a contact, someone of a project ticket's company, or (with `colleagues`) a colleague of
+ * the requester. A message ID or a
+ * number in a subject can be copied or typed by anyone, so only these people can write into a
+ * ticket (and be copied on its replies).
  */
 async function belongsTo(
   client: PoolClient,
   workItemId: string,
   senderEmail: string,
   senderCompany: string | null,
+  colleagues: boolean,
 ): Promise<boolean> {
   const { rows } = await client.query(
     `SELECT 1 FROM work_items w LEFT JOIN requesters r ON r.id = w.requester_id
      WHERE w.id = $1
        AND (r.email = $2
             OR EXISTS (SELECT 1 FROM ticket_cc c WHERE c.work_item_id = w.id AND c.email = $2)
-            OR ($3::uuid IS NOT NULL AND r.company_id = $3::uuid)
+            OR ($3::uuid IS NOT NULL AND $4::boolean AND r.company_id = $3::uuid)
             -- A project ticket belongs to a company and has mail contacts, not always a requester.
             OR ($3::uuid IS NOT NULL
                 AND EXISTS (SELECT 1 FROM tickets t
-                            WHERE t.work_item_id = w.id AND t.company_id = $3::uuid))
+                            WHERE t.work_item_id = w.id AND t.company_id = $3::uuid
+                              AND ($4::boolean OR t.kind = 'project')))
             OR EXISTS (SELECT 1 FROM ticket_contacts tc JOIN requesters cr ON cr.id = tc.requester_id
                        WHERE tc.work_item_id = w.id AND cr.email = $2))`,
-    [workItemId, senderEmail, senderCompany],
+    [workItemId, senderEmail, senderCompany, colleagues],
   );
   return rows.length > 0;
+}
+
+/**
+ * On a reply to an existing ticket only people of the ticket's own company are copied in by
+ * themselves; anyone else is named in the message for the agent to add. The history says how
+ * many were added (never addresses: it can't be erased).
+ */
+async function copyColleagues(
+  client: PoolClient,
+  organisationId: string,
+  thread: Thread,
+  mail: InboundMail,
+  from: string,
+  exclude: readonly string[],
+  blocks: readonly string[],
+): Promise<string[]> {
+  const { rows } = await client.query<{ company: string | null }>(
+    `SELECT COALESCE(t.company_id, r.company_id) AS company
+     FROM work_items w JOIN tickets t ON t.work_item_id = w.id
+     LEFT JOIN requesters r ON r.id = w.requester_id
+     WHERE w.id = $1`,
+    [thread.id],
+  );
+  const company = rows[0]?.company ?? null;
+  const { added, held } = await addCc(
+    client,
+    organisationId,
+    thread.id,
+    mail,
+    [...exclude, thread.requesterEmail ?? '', from],
+    blocks,
+    async (address) => company !== null && (await companyForEmail(client, address)) === company,
+  );
+  if (added > 0) {
+    await recordChanges(client, organisationId, thread.id, null, [
+      { change: 'cc', from: 0, to: added },
+    ]);
+  }
+  return heldNote(held);
 }
 
 /**
@@ -358,8 +437,10 @@ async function insertMessage(
   requesterId: string,
   text: string,
   html: string | null = null,
+  notes: readonly string[] = [],
 ): Promise<string> {
   let body = text.slice(0, MAX_BODY);
+  for (const note of notes) body += `${body ? '\n\n' : ''}${note}`;
   if (ctx.skipped.length) {
     body += `${body ? '\n\n' : ''}[Not saved: ${ctx.skipped.join(', ')}]`;
   }
@@ -367,7 +448,13 @@ async function insertMessage(
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO messages (organisation_id, work_item_id, kind, author_requester_id, body, body_html)
      VALUES ($1, $2, 'reply', $3, $4, $5) RETURNING id`,
-    [ctx.organisationId, workItemId, requesterId, body, html],
+    [
+      ctx.organisationId,
+      workItemId,
+      requesterId,
+      body,
+      html === null ? null : html + notes.map((n) => `<p>${escapeHtml(n)}</p>`).join(''),
+    ],
   );
   const id = rows[0]!.id;
   for (const a of ctx.attachments) {
@@ -468,6 +555,13 @@ export async function processInbound(
 
   const senderCompany = await companyForEmail(client, from);
   let thread = await findThread(client, mail, from, senderCompany);
+  // Anyone can type a From line. Mail the provider couldn't confirm never joins a ticket and
+  // never copies anyone in: it starts its own, saying what it claimed to be about.
+  let claimed: string | null = null;
+  if (!mail.senderVerified && thread) {
+    claimed = thread.reference;
+    thread = null;
+  }
   // A cancelled project ticket keeps no customer details and takes no more mail.
   if (thread?.kind === 'project' && thread.status === 'cancelled') thread = null;
   const raw = bodyText(mail);
@@ -487,16 +581,9 @@ export async function processInbound(
       requester.id,
       text,
       storedHtml(ctx, mail, text !== raw),
+      await copyColleagues(client, org, thread, mail, from, [ctx.mailboxAddress], blocks),
     );
     await recordMail(client, ctx, mail, thread.id, messageId);
-    await addCc(
-      client,
-      org,
-      thread.id,
-      mail,
-      [ctx.mailboxAddress, thread.requesterEmail ?? '', from],
-      blocks,
-    );
     await client.query('UPDATE work_items SET updated_at = now() WHERE id = $1', [thread.id]);
     return {
       kind: 'reply',
@@ -517,18 +604,7 @@ export async function processInbound(
   ) {
     const reopened = REOPENS.includes(thread.status);
     const text = withoutQuotedReply(raw);
-    const messageId = await insertMessage(
-      client,
-      ctx,
-      thread.id,
-      requester.id,
-      text,
-      storedHtml(ctx, mail, text !== raw),
-    );
-    await recordMail(client, ctx, mail, thread.id, messageId);
-    // Anyone else on the email, and the sender if they are not the requester, join the ticket.
-    const exclude = [ctx.mailboxAddress, thread.requesterEmail ?? ''];
-    await addCc(client, org, thread.id, mail, [...exclude, from], blocks);
+    // Colleagues on the email, and the sender if they are not the requester, join the ticket.
     if (from !== thread.requesterEmail?.toLowerCase()) {
       await client.query(
         `INSERT INTO ticket_cc (organisation_id, work_item_id, email, display_name)
@@ -536,6 +612,16 @@ export async function processInbound(
         [org, thread.id, from, mail.from.name?.trim() || null],
       );
     }
+    const messageId = await insertMessage(
+      client,
+      ctx,
+      thread.id,
+      requester.id,
+      text,
+      storedHtml(ctx, mail, text !== raw),
+      await copyColleagues(client, org, thread, mail, from, [ctx.mailboxAddress], blocks),
+    );
+    await recordMail(client, ctx, mail, thread.id, messageId);
     // Someone who has since left or been switched off can't pick it up again, so a reopened
     // ticket of theirs goes back to the pool.
     if (reopened) await releaseIfGone(client, org, thread.id);
@@ -586,6 +672,24 @@ export async function processInbound(
   await settleSite(client, id);
   await setTicketTags(client, org, id, [], 'service');
   const firstText = closedThread ? withoutQuotedReply(raw) : raw;
+  const { held } = await addCc(
+    client,
+    org,
+    id,
+    mail,
+    [ctx.mailboxAddress, from],
+    blocks,
+    async () => mail.senderVerified,
+  );
+  const notes = mail.senderVerified
+    ? heldNote(held)
+    : [
+        `[Sender not verified: the mail provider could not confirm that this email came from ${from}.` +
+          (claimed
+            ? ` It refers to ticket #${claimed} but was not added to it. Check with the person before acting on it.]`
+            : ' Check with the person before acting on anything sensitive.]'),
+        ...heldNote(held),
+      ];
   const messageId = await insertMessage(
     client,
     ctx,
@@ -593,9 +697,9 @@ export async function processInbound(
     requester.id,
     firstText,
     storedHtml(ctx, mail, firstText !== raw),
+    notes,
   );
   await recordMail(client, ctx, mail, id, messageId);
-  await addCc(client, org, id, mail, [ctx.mailboxAddress, from], blocks);
   await recordAudit(client, org, {
     action: 'ticket.created',
     targetType: 'ticket',

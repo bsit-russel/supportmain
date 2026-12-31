@@ -416,6 +416,53 @@ describe.skipIf(!testDatabaseUrl)('admin screens API', () => {
         ).status,
       ).toBe(403);
     });
+    it('does not let C-level take over a super admin, or anyone else’s sign-in', async () => {
+      const thabo = users.get('thabo')!;
+      const before = await db.pool.query(
+        "SELECT 1 FROM role_grants WHERE user_id = $1 AND role = 'c_level'",
+        [thabo],
+      );
+      if (!before.rowCount) {
+        await db.pool.query(
+          `INSERT INTO role_grants (organisation_id, user_id, node_id, role)
+           SELECT organisation_id, id, NULL, 'c_level' FROM users WHERE id = $1`,
+          [thabo],
+        );
+      }
+      const cLevel = await as('thabo');
+      for (const target of [users.get('admin')!, users.get('anika')!]) {
+        const refused = [
+          await call('PATCH', `/people/${target}`, cLevel, { email: 'evil@attacker.example' }),
+          await call('POST', `/people/${target}/password-reset`, cLevel, {}),
+          await call('POST', `/people/${target}/reset-mfa`, cLevel, {}),
+        ];
+        expect(refused.map((r) => r.status)).toEqual([403, 403, 403]);
+      }
+      if (!before.rowCount) {
+        await db.pool.query("DELETE FROM role_grants WHERE user_id = $1 AND role = 'c_level'", [
+          thabo,
+        ]);
+      }
+    });
+
+    it('signs a person out and tells the old address when their email changes', async () => {
+      const anika = users.get('anika')!;
+      const { rows } = await db.pool.query('SELECT email FROM users WHERE id = $1', [anika]);
+      const old = rows[0].email as string;
+      const theirs = await as('anika');
+      const admin = await as('admin');
+      expect(
+        (await call('PATCH', `/people/${anika}`, admin, { email: 'anika.new@example.com' })).status,
+      ).toBe(204);
+      expect((await fetch(`${base}/auth/me`, { headers: { cookie: theirs } })).status).toBe(401);
+      const jobs = await db.pool.query(
+        "SELECT data->>'oldEmail' AS old FROM pgboss.job WHERE name = 'email-changed-email' AND data->>'userId' = $1",
+        [anika],
+      );
+      expect(jobs.rows).toEqual([{ old }]);
+      await db.pool.query('UPDATE users SET email = $1 WHERE id = $2', [old, anika]);
+    });
+
     it('asks for the password again before taking over a super admin sign-in', async () => {
       const admin = await as('admin');
       const PASSWORD = 'a-long-enough-password';

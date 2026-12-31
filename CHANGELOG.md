@@ -4,6 +4,16 @@ What changed in each release, newest first. Settings, Admin, Updates shows the e
 the installed version. Write one bullet per change. A bullet that starts with `Action:` is something
 the admin must do after updating (a recalculation, a setting to check) and is shown apart.
 
+## 0.1.2 - 2026-12-31
+
+- Security fixes. Update as soon as you can.
+- Email to ticket now checks that the mail provider confirmed the sender. An email it could not confirm always starts a new ticket, marked "Sender not verified", instead of joining an existing one.
+- On a reply to an existing ticket, only people from the ticket's own company are added to Cc automatically. Anyone else is named in the message so you can add them.
+- A colleague of the requester can still reply to an email they were sent, but a ticket number typed into a new subject only works for people already on a service ticket.
+- Only super admins can invite people, change their name or email address, send them a password reset or reset their authenticator. Changing an email address signs that person out and tells the old address.
+- Wrong authenticator codes count towards the account lockout even when the password is typed again in between.
+- Action: send a test reply to a ticket from an outside mailbox and check that it lands on that ticket.
+
 ## 0.1.1 - 2026-12-31
 
 - Personal data tools for POPIA and similar laws, for super admins. A customer contact's data can be exported as a ZIP or deleted: their name, email address, phone number, messages and files go, while tickets, your team's replies, time and billing stay under "Former contact". Staff data can be exported too.

@@ -26,6 +26,7 @@ const mail = (over: Partial<InboundMail> = {}): InboundMail => ({
   text: 'Hello',
   html: null,
   headers: {},
+  senderVerified: true,
   receivedAt: new Date(),
   attachments: [],
   ...over,
