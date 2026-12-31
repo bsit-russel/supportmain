@@ -8,7 +8,7 @@ the admin must do after updating (a recalculation, a setting to check) and is sh
 
 - Security fixes. Update as soon as you can.
 - Email to ticket now checks that the mail provider confirmed the sender. An email it could not confirm always starts a new ticket, marked "Sender not verified", instead of joining an existing one.
-- On a reply to an existing ticket, only people from the ticket's own company are added to Cc automatically. Anyone else is named in the message so you can add them.
+- Customers can still bring others in, third parties included, by adding them to Cc. Only an email from a confirmed sender does this, up to 10 people; any more are named in the message.
 - A colleague of the requester can still reply to an email they were sent, but a ticket number typed into a new subject only works for people already on a service ticket.
 - Only super admins can invite people, change their name or email address, send them a password reset or reset their authenticator. Changing an email address signs that person out and tells the old address.
 - Wrong authenticator codes count towards the account lockout even when the password is typed again in between.

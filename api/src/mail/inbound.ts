@@ -120,8 +120,8 @@ export function otherRecipients(mail: InboundMail, exclude: readonly string[]): 
 }
 
 /**
- * Puts the other people on the email on the ticket, so they get its replies. `trusted` says
- * which may be added without an agent looking; the rest are returned to be named in the message.
+ * Puts the other people on the email on the ticket, so they get its replies, up to the limit;
+ * the rest are returned to be named in the message.
  */
 async function addCc(
   client: PoolClient,
@@ -130,7 +130,6 @@ async function addCc(
   mail: InboundMail,
   exclude: readonly string[],
   blocks: readonly string[],
-  trusted: (address: string) => Promise<boolean>,
 ): Promise<{ added: number; held: string[] }> {
   const names = new Map(
     [...mail.to, ...mail.cc].map((a) => [a.address.trim().toLowerCase(), a.name] as const),
@@ -144,7 +143,7 @@ async function addCc(
   let added = 0;
   for (const address of otherRecipients(mail, exclude)) {
     if (onTicket.has(address) || isBlocked(address, blocks)) continue;
-    if (onTicket.size >= MAX_COPIED_IN || !(await trusted(address))) {
+    if (onTicket.size >= MAX_COPIED_IN) {
       held.push(address);
       continue;
     }
@@ -288,35 +287,27 @@ async function belongsTo(
 }
 
 /**
- * On a reply to an existing ticket only people of the ticket's own company are copied in by
- * themselves; anyone else is named in the message for the agent to add. The history says how
- * many were added (never addresses: it can't be erased).
+ * Copies in the people on a reply to an existing ticket, so a customer can bring in a third
+ * party by adding them to the email. Only confirmed senders already on the ticket get this far.
+ * The history says how many were added (never addresses: it can't be erased); any over the
+ * limit are named in the message.
  */
-async function copyColleagues(
+async function copyOthers(
   client: PoolClient,
   organisationId: string,
   thread: Thread,
   mail: InboundMail,
   from: string,
-  exclude: readonly string[],
+  mailboxAddress: string,
   blocks: readonly string[],
 ): Promise<string[]> {
-  const { rows } = await client.query<{ company: string | null }>(
-    `SELECT COALESCE(t.company_id, r.company_id) AS company
-     FROM work_items w JOIN tickets t ON t.work_item_id = w.id
-     LEFT JOIN requesters r ON r.id = w.requester_id
-     WHERE w.id = $1`,
-    [thread.id],
-  );
-  const company = rows[0]?.company ?? null;
   const { added, held } = await addCc(
     client,
     organisationId,
     thread.id,
     mail,
-    [...exclude, thread.requesterEmail ?? '', from],
+    [mailboxAddress, thread.requesterEmail ?? '', from],
     blocks,
-    async (address) => company !== null && (await companyForEmail(client, address)) === company,
   );
   if (added > 0) {
     await recordChanges(client, organisationId, thread.id, null, [
@@ -585,7 +576,7 @@ export async function processInbound(
       requester.id,
       text,
       storedHtml(ctx, mail, text !== raw),
-      await copyColleagues(client, org, thread, mail, from, [ctx.mailboxAddress], blocks),
+      await copyOthers(client, org, thread, mail, from, ctx.mailboxAddress, blocks),
     );
     await recordMail(client, ctx, mail, thread.id, messageId);
     await client.query('UPDATE work_items SET updated_at = now() WHERE id = $1', [thread.id]);
@@ -623,7 +614,7 @@ export async function processInbound(
       requester.id,
       text,
       storedHtml(ctx, mail, text !== raw),
-      await copyColleagues(client, org, thread, mail, from, [ctx.mailboxAddress], blocks),
+      await copyOthers(client, org, thread, mail, from, ctx.mailboxAddress, blocks),
     );
     await recordMail(client, ctx, mail, thread.id, messageId);
     // Someone who has since left or been switched off can't pick it up again, so a reopened
@@ -676,15 +667,10 @@ export async function processInbound(
   await settleSite(client, id);
   await setTicketTags(client, org, id, [], 'service');
   const firstText = closedThread ? withoutQuotedReply(raw) : raw;
-  const { held } = await addCc(
-    client,
-    org,
-    id,
-    mail,
-    [ctx.mailboxAddress, from],
-    blocks,
-    async () => mail.senderVerified,
-  );
+  // Nobody is copied in on the word of a sender the provider couldn't confirm.
+  const held = mail.senderVerified
+    ? (await addCc(client, org, id, mail, [ctx.mailboxAddress, from], blocks)).held
+    : otherRecipients(mail, [ctx.mailboxAddress, from]);
   const notes = mail.senderVerified
     ? heldNote(held)
     : [

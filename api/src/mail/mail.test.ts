@@ -839,17 +839,18 @@ describe.skipIf(!testDatabaseUrl)('email to ticket', () => {
       expect((await ticketOf(ref)).cc).toEqual([]);
     });
 
-    it('copies in a colleague on a reply, but only names an outside address', async () => {
+    it('copies in whoever a confirmed customer adds, a third party included', async () => {
       await receive(CUSTOMER, `Re: [${ref}] Salary system`, 'Adding two people.', {
         cc: [
           { address: 'lead@acme.test', name: null },
           { address: 'consultant@elsewhere.test', name: null },
         ],
       });
-      expect((await ticketOf(ref)).cc.map((c) => c.email)).toEqual(['lead@acme.test']);
-      const last = (await messagesOf(ref)).at(-1)!;
-      expect(last.body).toContain('Adding two people.');
-      expect(last.body).toContain('Also sent to: consultant@elsewhere.test');
+      expect((await ticketOf(ref)).cc.map((c) => c.email).sort()).toEqual([
+        'consultant@elsewhere.test',
+        'lead@acme.test',
+      ]);
+      expect((await messagesOf(ref)).at(-1)!.body).toBe('Adding two people.');
     });
 
     it('sets an email aside that was already tried too often, such as one that hung the server', async () => {
