@@ -995,6 +995,8 @@ export const messages = pgTable(
     projectSubtaskId: uuid('project_subtask_id'),
     /** The ticket this message was moved here from when tickets were merged. */
     mergedFromId: uuid('merged_from_id'),
+    /** Whether it can show its ticket as unread. False only for messages from before that. */
+    countsUnread: boolean('counts_unread').notNull().default(true),
     createdAt: createdAt(),
     /** Words of the message, for ticket search. */
     searchVector: tsvector('search_vector')
@@ -1043,6 +1045,33 @@ export const messages = pgTable(
  * a ticket is given to them, and can't stop following it while it is theirs. Anyone mentioned
  * in an internal note is added too.
  */
+/** How far each person has read each ticket's conversation. */
+export const ticketReads = pgTable(
+  'ticket_reads',
+  {
+    organisationId: uuid('organisation_id')
+      .notNull()
+      .references(() => organisations.id),
+    workItemId: uuid('work_item_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    /** When the newest message they have been shown was written. */
+    seenAt: timestamp('seen_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workItemId, t.userId] }),
+    foreignKey({
+      name: 'ticket_reads_work_item_fk',
+      columns: [t.organisationId, t.workItemId],
+      foreignColumns: [workItems.organisationId, workItems.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'ticket_reads_user_fk',
+      columns: [t.organisationId, t.userId],
+      foreignColumns: [users.organisationId, users.id],
+    }).onDelete('cascade'),
+  ],
+);
+
 export const ticketWatchers = pgTable(
   'ticket_watchers',
   {

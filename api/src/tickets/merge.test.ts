@@ -208,6 +208,35 @@ describe.skipIf(!testDatabaseUrl)('merging tickets', () => {
     expect((await merge('anika', [b.reference, c.reference], c.reference)).status).toBe(409);
   });
 
+  it('keeps what each person has not seen unread after a merge', async () => {
+    const a = await ticket('Scanner offline', 'pat@acme.test', acme);
+    const b = await ticket('Scanner still offline', 'sam@acme.test', acme);
+    const say = (id: string, body: string) =>
+      db.pool.query(
+        `INSERT INTO messages (organisation_id, work_item_id, kind, author_requester_id, body)
+         SELECT organisation_id, id, 'reply', requester_id, $2 FROM work_items WHERE id = $1`,
+        [id, body],
+      );
+    const seeAll = async (who: string, reference: string) => {
+      const all = await ok<MessageView[]>(await send(who, 'GET', `/tickets/${reference}/messages`));
+      await send(who, 'POST', `/tickets/${reference}/read`, { messageId: all.at(-1)!.id });
+    };
+    const unread = async (who: string) =>
+      (
+        await ok<{ tickets: TicketView[] }>(await send(who, 'GET', '/tickets?search=Scanner'))
+      ).tickets.find((x) => x.id === a.id)!.unread;
+    await say(b.id, 'Older, on the ticket that goes');
+    await say(a.id, 'Newer, on the kept one');
+    // Anika has seen only the kept ticket, the admin has seen both.
+    await seeAll('anika', a.reference);
+    await seeAll('admin', a.reference);
+    await seeAll('admin', b.reference);
+
+    await ok(await merge('anika', [a.reference, b.reference], a.reference));
+    expect(await unread('anika')).toBe(true);
+    expect(await unread('admin')).toBe(false);
+  });
+
   it('merges three tickets and keeps whichever was chosen', async () => {
     const t = [
       await ticket('One', 'lee@acme.test', acme),

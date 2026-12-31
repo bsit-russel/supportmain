@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  HttpCode,
   Delete,
   Get,
   Param,
@@ -21,6 +22,7 @@ import type { Access } from '../access/permissions';
 import { CurrentSession, SignedInGuard } from '../auth/session.guard';
 import type { ActiveSession } from '../auth/sessions';
 import { timeEntry } from './time.controller';
+import { TicketsService } from './tickets.service';
 import { WatchersService } from './watchers.service';
 import { ConversationService, MAX_FILES_PER_MESSAGE, type Upload } from './conversation.service';
 
@@ -106,6 +108,7 @@ export class ConversationController {
   constructor(
     private readonly conversation: ConversationService,
     private readonly watchers: WatchersService,
+    private readonly tickets: TicketsService,
   ) {}
 
   /** Who follows the ticket, and what the signed-in person may do about it. */
@@ -158,6 +161,24 @@ export class ConversationController {
     @Param('ticket') ticket: string,
   ): Promise<MessageView[]> {
     return this.conversation.list(s, access, ticket);
+  }
+
+  /** The conversation has been shown to this person, up to the given message. */
+  @Post('read')
+  @HttpCode(204)
+  @RequirePermission('tickets.work', 'anywhere')
+  markRead(
+    @CurrentSession() s: ActiveSession,
+    @CurrentAccess() access: Access,
+    @Param('ticket') ticket: string,
+    @Body() body: unknown,
+  ): Promise<void> {
+    const parsed = z
+      .object({ messageId: z.uuid() })
+      .strict()
+      .safeParse(body ?? {});
+    if (!parsed.success) throw new BadRequestException('Say which message was read.');
+    return this.tickets.markRead(s, access, ticket, parsed.data.messageId);
   }
 
   /** Send as JSON, or as multipart form data with the files in "files". */

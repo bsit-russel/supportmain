@@ -153,6 +153,24 @@ export class MergeService {
 
       const merged: string[] = [];
       const org = s.organisationId;
+      // Each person's place in the combined conversation: just before the oldest message they
+      // haven't seen on any of these tickets, or at the newest if they have seen them all.
+      await client.query(
+        `INSERT INTO ticket_reads (organisation_id, work_item_id, user_id, seen_at)
+         SELECT $1, $2, u.user_id,
+                COALESCE(
+                  min(m.created_at) FILTER (
+                    WHERE m.counts_unread AND m.author_user_id IS DISTINCT FROM u.user_id
+                      AND (tr.seen_at IS NULL OR m.created_at > tr.seen_at)
+                  ) - interval '1 microsecond',
+                  max(m.created_at))
+         FROM (SELECT DISTINCT user_id FROM ticket_reads WHERE work_item_id = ANY($3::uuid[])) u
+         JOIN messages m ON m.work_item_id = ANY($3::uuid[])
+         LEFT JOIN ticket_reads tr ON tr.work_item_id = m.work_item_id AND tr.user_id = u.user_id
+         GROUP BY u.user_id
+         ON CONFLICT (work_item_id, user_id) DO UPDATE SET seen_at = EXCLUDED.seen_at`,
+        [org, keepId, rows.map((f) => f.id)],
+      );
       for (const f of rows) {
         if (f.id === keepId) continue;
         // Told afterwards: only people who still follow it and may open it.

@@ -376,6 +376,8 @@ export type TicketKind = 'service' | 'project';
 /** A ticket as the desk shows it. */
 export interface TicketView {
   id: string;
+  /** Has a message this person hasn't seen. Only lists work it out. */
+  unread?: boolean;
   /** The readable reference, such as T-1042. */
   reference: string;
   subject: string;

@@ -4,6 +4,11 @@ What changed in each release, newest first. Settings, Admin, Updates shows the e
 the installed version. Write one bullet per change. A bullet that starts with `Action:` is something
 the admin must do after updating (a recalculation, a setting to check) and is shown apart.
 
+## 0.1.4 - 2026-12-31
+
+- A ticket with a customer reply, or a colleague's reply or note, that you haven't seen shows its number and subject in bold in the lists, until you open or peek at it. Tickets that were already there start as read.
+- Subjects in the ticket lists are otherwise no longer bold.
+
 ## 0.1.3 - 2026-12-31
 
 - Security fixes. Update when you can.
