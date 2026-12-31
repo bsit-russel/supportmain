@@ -2018,10 +2018,13 @@ export interface ErasurePreview {
   /** Their address is on the blocked senders list, where it stays. */
   blocked: boolean;
   mentions: PrivacyMention[];
+  /** There are more places than are listed. */
+  moreMentions: boolean;
 }
 
 export interface ErasureResult {
   mentions: PrivacyMention[];
+  moreMentions: boolean;
   /** Files that could not be removed from disk (their names are already gone). */
   filesLeft: number;
 }

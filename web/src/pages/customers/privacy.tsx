@@ -14,13 +14,14 @@ import { api } from '@/lib/api';
 import { IdentityConfirm } from '../admin/identity-confirm';
 
 /** Places that still name the person, in text someone else wrote. */
-function Mentions({ mentions }: { mentions: PrivacyMention[] }) {
+function Mentions({ mentions, more }: { mentions: PrivacyMention[]; more: boolean }) {
   if (!mentions.length) return null;
   return (
     <div className="grid gap-1 text-sm">
       <p>
-        These still name them in text someone else wrote. Deleting does not change them, so check
-        them yourself:
+        These still name them in text someone else wrote. Deleting does not change that text, so
+        correct it yourself, preferably before you delete.
+        {more && ' Only the first 200 places are listed.'}
       </p>
       <ul className="max-h-40 overflow-y-auto rounded-md border p-2" aria-label="Mentions">
         {mentions.map((m) => (
@@ -79,7 +80,7 @@ export function ContactPrivacy({
               server log says which.
             </p>
           )}
-          <Mentions mentions={erase.data.mentions} />
+          <Mentions mentions={erase.data.mentions} more={erase.data.moreMentions} />
           <Button className="justify-self-start" onClick={onClose}>
             Done
           </Button>
@@ -136,7 +137,7 @@ export function ContactPrivacy({
                   </li>
                 )}
               </ul>
-              <Mentions mentions={p.mentions} />
+              <Mentions mentions={p.mentions} more={p.moreMentions} />
               <Button
                 variant="outline"
                 className="justify-self-start text-destructive"

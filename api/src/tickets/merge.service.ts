@@ -192,7 +192,7 @@ export class MergeService {
         await client.query(
           `INSERT INTO ticket_cc (organisation_id, work_item_id, email, display_name)
            SELECT $1, $2, rq.email, rq.display_name FROM requesters rq
-           WHERE rq.id = $3 AND rq.id IS DISTINCT FROM (SELECT requester_id FROM work_items WHERE id = $2)
+           WHERE rq.id = $3 AND rq.erased_at IS NULL AND rq.id IS DISTINCT FROM (SELECT requester_id FROM work_items WHERE id = $2)
            ON CONFLICT DO NOTHING`,
           [org, keepId, f.requester_id],
         );

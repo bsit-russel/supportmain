@@ -431,7 +431,8 @@ function toView(row: Row): TicketView {
       row.requester_id && row.requester_email
         ? {
             id: row.requester_id,
-            email: row.requester_email,
+            // Deleted on request: there is no address, so nothing is shown or emailed.
+            email: row.requester_email.endsWith('@deleted.invalid') ? '' : row.requester_email,
             displayName: row.requester_name,
             company:
               row.requester_company_id && row.requester_company_name
@@ -1173,7 +1174,7 @@ export class TicketsService implements OnModuleInit {
       const { rows } = await client.query<{ n: number }>(
         // A contact already on the ticket may stay even if they have since moved company.
         `SELECT count(*)::int AS n FROM requesters r
-         WHERE r.id = ANY($1::uuid[])
+         WHERE r.id = ANY($1::uuid[]) AND r.erased_at IS NULL
            AND (r.company_id = $2
                 OR EXISTS (SELECT 1 FROM ticket_contacts tc
                            WHERE tc.work_item_id = $3 AND tc.requester_id = r.id))`,

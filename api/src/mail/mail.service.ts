@@ -489,7 +489,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
           client.query(
             `UPDATE mail_outbox SET last_error = $2,
                     next_attempt_at = now() + make_interval(secs => $3),
-                    failed_at = CASE WHEN $4 THEN now() END
+                    failed_at = COALESCE(failed_at, CASE WHEN $4 THEN now() END)
              WHERE id = $1`,
             [row.id, describeError(error), wait, final],
           ),
