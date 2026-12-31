@@ -7,6 +7,7 @@ import {
   type OutboundMail,
   type SentMail,
 } from './connector';
+import { senderVerified } from './sender-auth';
 import { GraphClient, GraphError, type FetchFn, type MicrosoftSettings } from './graph-client';
 import { parseIdList } from './parse';
 
@@ -40,6 +41,8 @@ interface GraphAttachment {
 
 /** Headers that decide whether an email is automatic or a reply (everything else is ignored). */
 const WANTED_HEADERS = new Set([
+  'authentication-results',
+  'x-ms-exchange-organization-authas',
   'auto-submitted',
   'precedence',
   'x-auto-response-suppress',
@@ -100,8 +103,10 @@ export class GraphMailbox implements MailboxConnector {
     const headers: Record<string, string> = {};
     for (const h of m.internetMessageHeaders ?? []) {
       const name = h.name.toLowerCase();
-      if (WANTED_HEADERS.has(name)) headers[name] = h.value;
+      // The first of a name is kept: the provider's own lines are above the sender's.
+      if (WANTED_HEADERS.has(name) && !(name in headers)) headers[name] = h.value;
     }
+    const from = toAddress(m.from ?? m.sender);
     const isHtml = m.body?.contentType?.toLowerCase() === 'html';
     // The list asks for the text version (Exchange converts it better than we can), so the
     // HTML version, kept for showing signatures and formatting, is a second small request.
@@ -111,13 +116,19 @@ export class GraphMailbox implements MailboxConnector {
       internetMessageId: m.internetMessageId ?? null,
       inReplyTo: headers['in-reply-to'] ?? null,
       references: parseIdList(headers['references']).map((id) => `<${id}>`),
-      from: toAddress(m.from ?? m.sender),
+      from,
       to: toAddresses(m.toRecipients),
       cc: toAddresses(m.ccRecipients),
       subject: m.subject ?? '',
       text: isHtml ? null : (m.body?.content ?? ''),
       html,
       headers,
+      senderVerified: senderVerified({
+        provider: 'microsoft',
+        from: from.address,
+        results: headers['authentication-results'],
+        authAs: headers['x-ms-exchange-organization-authas'],
+      }),
       receivedAt: new Date(m.receivedDateTime ?? Date.now()),
       attachments: m.hasAttachments ? await this.listAttachments(m.id) : [],
     };

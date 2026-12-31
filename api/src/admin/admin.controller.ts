@@ -66,7 +66,7 @@ export class AdminController {
 
   /** Creates an account and emails an invitation. Super admins only. */
   @Post('people')
-  @RequirePermission('people.manage')
+  @RequirePermission('organisation.configure')
   invite(@CurrentSession() s: ActiveSession, @Body() body: unknown): Promise<{ id: string }> {
     const { email, displayName } = parse(
       z.object({ email: z.string().trim().toLowerCase().email().max(320), displayName: name }),
@@ -78,7 +78,7 @@ export class AdminController {
 
   @Post('people/:userId/invite')
   @HttpCode(204)
-  @RequirePermission('people.manage')
+  @RequirePermission('organisation.configure')
   resendInvite(@CurrentSession() s: ActiveSession, @Param('userId') userId: string) {
     return this.admin.resendInvite(s, userIdParam(userId));
   }
@@ -132,7 +132,7 @@ export class AdminController {
   /** Changes a person's name or email address. Super admins only. */
   @Patch('people/:userId')
   @HttpCode(204)
-  @RequirePermission('people.manage')
+  @RequirePermission('organisation.configure')
   updatePerson(
     @CurrentSession() s: ActiveSession,
     @Param('userId') userId: string,
@@ -156,7 +156,7 @@ export class AdminController {
   /** Emails the person a password reset link. Super admins only. */
   @Post('people/:userId/password-reset')
   @HttpCode(204)
-  @RequirePermission('people.manage')
+  @RequirePermission('organisation.configure')
   sendPasswordReset(
     @CurrentSession() s: ActiveSession,
     @Param('userId') userId: string,
@@ -168,7 +168,7 @@ export class AdminController {
   /** Turns off the person's authenticator so they set it up again. Super admins only. */
   @Post('people/:userId/reset-mfa')
   @HttpCode(204)
-  @RequirePermission('people.manage')
+  @RequirePermission('organisation.configure')
   resetMfa(
     @CurrentSession() s: ActiveSession,
     @Param('userId') userId: string,

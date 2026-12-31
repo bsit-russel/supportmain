@@ -277,7 +277,9 @@ export class AdminService {
     password = '',
   ): Promise<void> {
     if (changes.email !== undefined) await this.confirmIfSuperAdmin(s, userId, password);
-    return this.run(s.organisationId, async (client) => {
+    let oldEmail: string | null = null;
+    let reinvite = false;
+    await this.run(s.organisationId, async (client) => {
       const person = await this.person(client, userId);
       if (person.status === 'deleted') throw new NotFoundException('That person does not exist.');
       const fields: string[] = [];
@@ -290,6 +292,25 @@ export class AdminService {
           throw new ConflictException('Someone with that email address already has an account.');
         }
         await client.query('UPDATE users SET email = $1 WHERE id = $2', [changes.email, userId]);
+        // Whatever was open or sent under the old address stops working.
+        await client.query(
+          `UPDATE sessions SET revoked_at = now()
+           WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+          [userId, s.sessionId],
+        );
+        await client.query(
+          'UPDATE password_reset_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL',
+          [userId],
+        );
+        await client.query(
+          'UPDATE desktop_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
+          [userId],
+        );
+        await client.query('DELETE FROM desktop_pair_codes WHERE user_id = $1', [userId]);
+        // Someone only invited so far has no account to warn about.
+        // Their invitation went to the old address and no longer works: send a new one.
+        if (person.status === 'invited') reinvite = true;
+        else oldEmail = person.email;
         fields.push('email');
       }
       if (changes.displayName !== undefined && changes.displayName !== person.displayName) {
@@ -303,6 +324,16 @@ export class AdminService {
       if (fields.length)
         await this.log(client, s, 'user.updated', { type: 'user', id: userId }, { fields });
     });
+    if (reinvite) {
+      await sendOrganisationJob(this.boss, QUEUES.inviteEmail, s.organisationId, { userId });
+    }
+    // The old address is told, so a change its owner didn't expect is noticed.
+    if (oldEmail) {
+      await sendOrganisationJob(this.boss, QUEUES.emailChangedEmail, s.organisationId, {
+        userId,
+        oldEmail,
+      });
+    }
   }
 
   /** Emails the person a password reset link, as if they had asked for one. */

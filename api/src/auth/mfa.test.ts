@@ -196,10 +196,13 @@ describe.skipIf(!testDatabaseUrl)('required MFA', () => {
     );
   });
 
-  it('locks the account after too many wrong codes', async () => {
-    const { cookie } = await signIn();
+  it('locks the account after too many wrong codes, however often the password is typed', async () => {
+    await db.pool.query('UPDATE users SET failed_sign_ins = 0 WHERE id = $1', [userId]);
     const statuses = [];
+    let cookie = '';
     for (let i = 0; i < 3; i++) {
+      // A fresh password sign-in before each guess must not start the count again.
+      cookie = (await signIn()).cookie;
       statuses.push((await call('/auth/mfa/verify', cookie, { code: '000000' })).status);
     }
     expect(statuses).toEqual([400, 400, 423]);

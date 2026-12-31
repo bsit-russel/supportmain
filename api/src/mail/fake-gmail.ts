@@ -22,6 +22,8 @@ export interface FakeGmailFile {
 }
 
 export interface FakeGmailMessage {
+  /** What Gmail's sender check said; left out, the sender passes it. */
+  authResults?: string;
   /** Raw header values, as they arrive (so encoded words are left for the connector). */
   from: string;
   to?: string;
@@ -120,7 +122,13 @@ export class FakeGmail {
     const encode = (s: string): Buffer =>
       charset.toLowerCase() === 'iso-8859-1' ? Buffer.from(s, 'latin1') : Buffer.from(s, 'utf8');
     const attachments = new Map<string, Buffer>();
+    const domain = input.from.slice(input.from.lastIndexOf('@') + 1).replace(/[^a-z0-9.-].*$/i, '');
     const headers = [
+      // Gmail puts its own check of the sender above everything the sender wrote.
+      {
+        name: 'Authentication-Results',
+        value: input.authResults ?? `mx.google.com; dmarc=pass (p=NONE) header.from=${domain}`,
+      },
       { name: 'From', value: input.from },
       { name: 'To', value: input.to ?? this.address },
       ...(input.cc ? [{ name: 'Cc', value: input.cc }] : []),

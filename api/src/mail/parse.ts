@@ -1,9 +1,21 @@
+import { createHash } from 'node:crypto';
 import type { InboundMail } from './connector';
 import { parseReference, type Reference } from '../tickets/references';
 
+const MAX_MESSAGE_ID = 500;
+
 /** A Message-ID the way it is compared: no angle brackets, no spaces, lower case. */
 export function cleanMessageId(id: string): string {
-  return id.trim().replace(/^<|>$/g, '').trim().toLowerCase();
+  const clean = id
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .replace(/^<|>$/g, '')
+    .trim()
+    .toLowerCase();
+  if (clean.length <= MAX_MESSAGE_ID) return clean;
+  // Too long for the database's index: a fingerprint stands for it, on both sides of a match.
+  return `${createHash('sha256').update(clean).digest('hex')}@long-id.invalid`;
 }
 
 /** The IDs in a References or In-Reply-To header, oldest first. */
@@ -80,22 +92,100 @@ function decodeEntities(text: string): string {
 }
 
 /**
+ * The most of an email's plain text or HTML that is read at all. Far more than any real message,
+ * and small enough that no email can keep the server busy.
+ */
+export const MAX_TEXT_IN = 500_000;
+export const MAX_HTML_IN = 1_500_000;
+
+/** Elements whose content is not text the sender wrote. */
+const SKIPPED_ELEMENTS = new Set([
+  'script',
+  'style',
+  'head',
+  'title',
+  'template',
+  'noscript',
+  'object',
+  'embed',
+  'iframe',
+]);
+const BLOCK_ELEMENTS = new Set([
+  'p',
+  'div',
+  'tr',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'blockquote',
+  'table',
+  'ul',
+  'ol',
+]);
+
+/**
+ * Takes the tags out of HTML in one pass from left to right. Written as a scan rather than
+ * patterns so a hostile email (thousands of unfinished tags or comments) costs no more than
+ * an ordinary one of the same size.
+ */
+function stripTags(html: string): string {
+  const out: string[] = [];
+  const tagName = /<(\/?)([a-z][a-z0-9]*)/iy;
+  /** Elements already found to have no closing tag further on, so it isn't looked for again. */
+  const unclosed = new Set<string>();
+  let commentsUnclosed = false;
+  let at = 0;
+  while (at < html.length) {
+    const open = html.indexOf('<', at);
+    if (open === -1) break;
+    out.push(html.slice(at, open));
+    at = open;
+    if (!commentsUnclosed && html.startsWith('<!--', open)) {
+      const end = html.indexOf('-->', open + 4);
+      if (end !== -1) {
+        at = end + 3;
+        continue;
+      }
+      commentsUnclosed = true;
+    }
+    const close = html.indexOf('>', open + 1);
+    // No tag can follow: the rest is text.
+    if (close === -1) break;
+    at = close + 1;
+    tagName.lastIndex = open;
+    const tag = tagName.exec(html);
+    if (!tag) continue;
+    const name = tag[2]!.toLowerCase();
+    if (tag[1]) {
+      if (BLOCK_ELEMENTS.has(name)) out.push('\n');
+      else if (name === 'td' || name === 'th') out.push('\t');
+      continue;
+    }
+    if (SKIPPED_ELEMENTS.has(name) && !unclosed.has(name)) {
+      const end = new RegExp(`</${name}\\s*>`, 'gi');
+      end.lastIndex = open + tag[0].length;
+      if (end.test(html)) {
+        at = end.lastIndex;
+        continue;
+      }
+      unclosed.add(name);
+    }
+    if (name === 'br') out.push('\n');
+    else if (name === 'li') out.push('\n- ');
+  }
+  out.push(html.slice(at));
+  return out.join('');
+}
+
+/**
  * Turns an HTML email into plain text. This is how incoming HTML is made safe: nothing of the
  * HTML (scripts, styles, links, forms, pictures) is kept or ever shown; only its text is.
  */
 export function htmlToText(html: string): string {
-  const text = html
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(
-      /<(script|style|head|title|template|noscript|object|embed|iframe)\b[\s\S]*?<\/\1\s*>/gi,
-      '',
-    )
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|h[1-6]|blockquote|table|ul|ol)\s*>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '\n- ')
-    .replace(/<\/t[dh]\s*>/gi, '\t')
-    .replace(/<[^>]*>/g, '');
-  return normaliseText(decodeEntities(text));
+  return normaliseText(decodeEntities(stripTags(html.slice(0, MAX_HTML_IN))));
 }
 
 /** Control characters and the invisible marks used to disguise text (zero-width, direction overrides). */
@@ -105,19 +195,29 @@ const HIDDEN_CHARACTERS = new RegExp(
   'g',
 );
 
+/** A line without the spaces and tabs at its end (a pattern for this is slow on long runs). */
+function trimLineEnd(line: string): string {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end--;
+  return end === line.length ? line : line.slice(0, end);
+}
+
 /** Plain text with the line endings, trailing spaces and long blank runs tidied. */
 export function normaliseText(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
     .replace(HIDDEN_CHARACTERS, '')
-    .replace(/[ \t]+$/gm, '')
+    .split('\n')
+    .map(trimLineEnd)
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 /** The email's text: its plain-text part, or its HTML turned into text. */
 export function bodyText(mail: Pick<InboundMail, 'text' | 'html'>): string {
-  const text = mail.text?.trim() ? normaliseText(mail.text) : '';
+  const plain = mail.text?.slice(0, MAX_TEXT_IN);
+  const text = plain?.trim() ? normaliseText(plain) : '';
   if (text) return text;
   return mail.html ? htmlToText(mail.html) : '';
 }
@@ -138,13 +238,20 @@ const ORIGINAL_LINE =
  */
 export function withoutQuotedReply(text: string): string {
   const lines = text.split('\n');
+  // Where the run of quoted (or blank) lines at the very end begins, found once.
+  let quoteTail = lines.length;
+  while (quoteTail > 0) {
+    const line = lines[quoteTail - 1]!.trim();
+    if (line && !line.startsWith('>')) break;
+    quoteTail--;
+  }
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!.trim();
     const next = lines[i + 1]?.trim() ?? '';
     let quoted: boolean;
     if (line.startsWith('>')) {
       // A block of quoted lines that runs to the end.
-      quoted = lines.slice(i).every((l) => !l.trim() || l.trim().startsWith('>'));
+      quoted = i >= quoteTail;
     } else if (LEAD_IN.test(line)) {
       // "On Mon, 1 Jan 2026 at 10:00, Name <a@b.c> wrote:" and its Afrikaans, German, French
       // and Spanish forms, sometimes wrapped over two lines.
@@ -242,5 +349,6 @@ export const CLOSING_PLACEHOLDERS = [...TEMPLATE_PLACEHOLDERS, 'feedback_link'] 
 
 /** A usable email address (loose on purpose: the mail system decides in the end). */
 export function isEmailAddress(value: string): boolean {
-  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(value) && value.length <= 254;
+  // Length first: the pattern is only quick on something address-sized.
+  return value.length <= 254 && /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(value);
 }

@@ -369,8 +369,9 @@ export function TicketsPage() {
             </div>
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_14rem_10rem_11rem] lg:items-end">
-            <div className="relative">
+          {/* A row that wraps: however many filters show, none is squeezed past its own width. */}
+          <div className="grid gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end">
+            <div className="relative lg:min-w-64 lg:flex-1">
               <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
               <Input
                 aria-label="Search tickets"
@@ -381,8 +382,10 @@ export function TicketsPage() {
                 onChange={(e) => setText(e.target.value)}
               />
             </div>
-            <TagInput label="Tags" value={tags} onChange={setTags} allowNew={false} />
-            <div className="grid gap-1">
+            <div className="grid min-w-0 grid-cols-1 lg:w-56">
+              <TagInput label="Tags" value={tags} onChange={setTags} allowNew={false} />
+            </div>
+            <div className="grid min-w-0 grid-cols-1 gap-1 lg:w-40">
               <Label htmlFor="ticket-priority" className="sr-only">
                 Priority
               </Label>
@@ -400,7 +403,7 @@ export function TicketsPage() {
               </Select>
             </div>
             {(sites.data?.length ?? 0) > 0 && (
-              <div className="grid gap-1">
+              <div className="grid min-w-0 grid-cols-1 gap-1 lg:w-44">
                 <Label htmlFor="ticket-site" className="sr-only">
                   Site
                 </Label>
@@ -414,7 +417,7 @@ export function TicketsPage() {
                 </Select>
               </div>
             )}
-            <div className={cn('grid gap-1', isTable && 'hidden')}>
+            <div className={cn('grid min-w-0 grid-cols-1 gap-1 lg:w-44', isTable && 'hidden')}>
               <Label htmlFor="ticket-sort" className="sr-only">
                 Sort
               </Label>

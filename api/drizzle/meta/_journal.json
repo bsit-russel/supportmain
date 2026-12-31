@@ -750,6 +750,13 @@
       "when": 1798728132337,
       "tag": "0106_erase_requester",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1798736134572,
+      "tag": "0107_mail_import_attempts",
+      "breakpoints": true
     }
   ]
 }

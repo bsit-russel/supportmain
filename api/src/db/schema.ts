@@ -2107,6 +2107,28 @@ export const mailOutbox = pgTable(
   ],
 );
 
+/**
+ * How often each email not yet imported has been tried. Counted before the try, so an email
+ * that crashes or hangs the server is set aside after a few restarts.
+ */
+export const mailImportAttempts = pgTable(
+  'mail_import_attempts',
+  {
+    organisationId: uuid('organisation_id')
+      .notNull()
+      .references(() => organisations.id),
+    internetMessageId: text('internet_message_id').notNull(),
+    attempts: integer('attempts').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'mail_import_attempts_pk',
+      columns: [t.organisationId, t.internetMessageId],
+    }),
+  ],
+);
+
 /** Senders that create no tickets: one address, or a whole domain (written @example.com). */
 export const mailBlocks = pgTable(
   'mail_blocks',

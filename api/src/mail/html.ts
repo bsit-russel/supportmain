@@ -346,16 +346,19 @@ export function trimQuotedHtml(html: string): string {
     ['border-top', /<div[^>]{0,200}border-top:\s*solid\s*#(?:E1E1E1|B5C4DF)/i],
     ['mail-editor-reference', /<div[^>]{0,200}id="mail-editor-reference-message-container"/i],
     ['<blockquote', /<blockquote\b/i],
-    ['original message', /-{3,}\s*original message\s*-{3,}/i],
-    ['oorspronklike', /-{3,}\s*oorspronklike boodskap\s*-{3,}/i],
-    ['nachricht', /-{3,}\s*urspr(?:ü|u|&uuml;)ngliche nachricht\s*-{3,}/i],
-    ["message d'origine", /-{3,}\s*message d(?:'|&#39;)origine\s*-{3,}/i],
-    ['mensaje original', /-{3,}\s*mensaje original\s*-{3,}/i],
+    ['original message', /---\s{0,20}original message\s{0,20}---/i],
+    ['oorspronklike', /---\s{0,20}oorspronklike boodskap\s{0,20}---/i],
+    ['nachricht', /---\s{0,20}urspr(?:ü|u|&uuml;)ngliche nachricht\s{0,20}---/i],
+    ["message d'origine", /---\s{0,20}message d(?:'|&#39;)origine\s{0,20}---/i],
+    ['mensaje original', /---\s{0,20}mensaje original\s{0,20}---/i],
   ];
   let cut = -1;
   for (const [word, marker] of markers) {
     if (!lower.includes(word)) continue;
-    const at = html.search(marker);
+    let at = html.search(marker);
+    // A longer line of dashes is cut from its first one (walked back, not matched: a pattern
+    // that takes any number of dashes is very slow on a long run of them).
+    while (at > 0 && html[at] === '-' && html[at - 1] === '-') at--;
     if (at > 0 && (cut === -1 || at < cut)) cut = at;
   }
   return cut === -1 ? html : html.slice(0, cut);
