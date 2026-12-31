@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 
 export interface Requester {
@@ -56,6 +57,10 @@ export async function findOrCreateRequester(
   input: { email: string; displayName?: string | null },
 ): Promise<Requester> {
   const email = input.email.trim();
+  // The placeholder left where someone's details were deleted: nothing may be hung on it again.
+  if (email.toLowerCase().endsWith('@deleted.invalid')) {
+    throw new BadRequestException('That contact’s personal data was deleted.');
+  }
   const name = input.displayName?.trim() || null;
   const companyId = await companyForEmail(client, email);
   const { rows } = await client.query<Requester>(

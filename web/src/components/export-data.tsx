@@ -14,6 +14,9 @@ export function ExportData({ path }: { path: string }) {
         <input type="checkbox" checked={notes} onChange={(e) => setNotes(e.target.checked)} />
         Include internal notes
       </label>
+      <p className="text-xs text-muted-foreground">
+        Check the file before you send it: it can name other people.
+      </p>
       <Button asChild variant="outline">
         <a href={`/api/privacy/${path}/export?notes=${notes}`} download>
           <Download /> Export data

@@ -86,7 +86,10 @@ export class CustomersService {
         [email],
       );
       const row = rows[0];
-      const known = await client.query('SELECT 1 FROM requesters WHERE email = $1', [email]);
+      const known = await client.query(
+        'SELECT 1 FROM requesters WHERE email = $1 AND erased_at IS NULL',
+        [email],
+      );
       return {
         contact: known.rowCount
           ? { displayName: row?.display_name ?? null, vip: row?.vip === true }
@@ -434,6 +437,9 @@ export class CustomersService {
     companyId: string,
     input: { email: string; displayName?: string; phone?: string; vip?: boolean },
   ): Promise<{ id: string }> {
+    if (input.email.toLowerCase().endsWith('@deleted.invalid')) {
+      throw new BadRequestException('That contact’s personal data was deleted.');
+    }
     return this.run(s, async (client) => {
       const company = (
         await client.query<{ name: string; archived_at: Date | null }>(

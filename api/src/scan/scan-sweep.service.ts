@@ -106,9 +106,10 @@ export class ScanSweepService implements OnModuleInit, OnModuleDestroy {
       let gaveUp = false;
       await withOrganisation(this.pool, organisationId, async (client) => {
         if (result.status === 'clean') {
-          await client.query("UPDATE attachments SET scan_status = 'clean' WHERE id = $1", [
-            file.id,
-          ]);
+          await client.query(
+            "UPDATE attachments SET scan_status = 'clean' WHERE id = $1 AND scan_status = 'pending'",
+            [file.id],
+          );
           settled += 1;
         } else if (result.status === 'infected') {
           await client.query("UPDATE attachments SET scan_status = 'removed' WHERE id = $1", [

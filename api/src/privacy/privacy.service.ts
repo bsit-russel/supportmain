@@ -17,6 +17,14 @@ const NO_PERSON = 'That person does not exist.';
 const REMOVED_MESSAGE = 'Removed at the person’s request.';
 const MAX_MENTIONS = 200;
 
+/** Matches their address, or their full name, as whole words (a PostgreSQL pattern). */
+function namedPattern(contact: Contact): string {
+  const name = contact.displayName?.trim() ?? '';
+  const terms = [contact.email, ...(name.length >= 3 ? [name] : [])];
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return `(^|[^[:alnum:]])(${escaped.join('|')})($|[^[:alnum:]])`;
+}
+
 export interface DataExport {
   name: string;
   stream: Readable;
@@ -79,9 +87,15 @@ export class PrivacyService {
         UNION SELECT work_item_id FROM ticket_contacts WHERE requester_id = $1
         UNION SELECT work_item_id FROM ticket_cc WHERE email = $2`;
       // What they wrote, and what agents sent on their tickets. Never another customer's words.
+      // On other people's tickets only what was sent since they joined, and never the notes.
       const shared = `(m.author_requester_id = $1
-        OR (m.author_requester_id IS NULL AND m.work_item_id IN (${theirs})
-            AND (m.kind = 'reply' OR $3)))`;
+        OR (m.author_requester_id IS NULL AND (
+              (w.requester_id = $1 AND (m.kind = 'reply' OR $3))
+              OR (m.kind = 'reply' AND (
+                    EXISTS (SELECT 1 FROM ticket_contacts tc WHERE tc.work_item_id = w.id
+                              AND tc.requester_id = $1 AND m.created_at >= tc.created_at)
+                    OR EXISTS (SELECT 1 FROM ticket_cc c WHERE c.work_item_id = w.id
+                                 AND c.email = $2 AND m.created_at >= c.created_at))))))`;
       const datasets: Dataset[] = [
         {
           key: 'contact',
@@ -122,7 +136,7 @@ export class PrivacyService {
                     m.body AS text
              FROM messages m JOIN work_items w ON w.id = m.work_item_id
                LEFT JOIN users u ON u.id = m.author_user_id
-             WHERE ${shared} AND $2::citext IS NOT NULL
+             WHERE ${shared}
              ORDER BY m.created_at`,
             [id, contact.email, notes],
           ),
@@ -246,8 +260,10 @@ export class PrivacyService {
           key: 'notifications',
           title: 'Notifications',
           rows: await q(
-            `SELECT created_at AS sent, title, body FROM notifications
-             WHERE user_id = $1 ORDER BY created_at`,
+            // Their text can quote notes, so it follows the same choice.
+            `SELECT created_at AS sent, title, CASE WHEN $2 THEN body ELSE '' END AS body
+             FROM notifications WHERE user_id = $1 ORDER BY created_at`,
+            [userId, notes],
           ),
         },
         {
@@ -361,7 +377,7 @@ export class PrivacyService {
       displayName: contact.displayName,
       ...counts.rows[0]!,
       onlyContactFor: sites.rows.map((r) => r.name),
-      mentions: await this.mentions(client, contact),
+      ...(await this.mentions(client, contact)),
     };
   }
 
@@ -369,11 +385,11 @@ export class PrivacyService {
    * Where text someone else wrote still names them: their address, or their full name. Deleting
    * can't safely rewrite other people's words, so these are listed for a person to check.
    */
-  private async mentions(client: PoolClient, contact: Contact): Promise<PrivacyMention[]> {
-    const name = contact.displayName?.trim() ?? '';
-    const terms = [contact.email, ...(name.length >= 3 ? [name] : [])];
-    const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const pattern = `(^|[^[:alnum:]])(${escaped.join('|')})($|[^[:alnum:]])`;
+  private async mentions(
+    client: PoolClient,
+    contact: Contact,
+  ): Promise<{ mentions: PrivacyMention[]; moreMentions: boolean }> {
+    const pattern = namedPattern(contact);
     const { rows } = await client.query<PrivacyMention>(
       `SELECT DISTINCT reference, title, "where" FROM (
          SELECT ${REFERENCE} AS reference, w.subject AS title, 'Subject' AS "where"
@@ -390,14 +406,18 @@ export class PrivacyService {
            FROM project_subtasks p JOIN work_items w ON w.id = p.work_item_id
            WHERE p.title ~* $1 OR p.owner_external ~* $1
          UNION ALL
-         SELECT NULL, c.name::text, 'Customer notes' FROM companies c WHERE c.notes ~* $1
+         SELECT ${REFERENCE}, w.subject, 'Project phase'
+           FROM project_phases p JOIN work_items w ON w.id = p.work_item_id WHERE p.name ~* $1
+         UNION ALL
+         SELECT NULL, c.name::text, 'Customer name or notes' FROM companies c
+           WHERE c.name::text ~* $1 OR c.notes ~* $1
          UNION ALL
          SELECT NULL, st.name, 'Site notes' FROM company_sites st
            WHERE st.notes ~* $1 OR st.name ~* $1 OR st.address ~* $1
-       ) found ORDER BY reference NULLS LAST, "where" LIMIT ${MAX_MENTIONS}`,
+       ) found ORDER BY reference NULLS LAST, "where" LIMIT ${MAX_MENTIONS + 1}`,
       [pattern, contact.id],
     );
-    return rows;
+    return { mentions: rows.slice(0, MAX_MENTIONS), moreMentions: rows.length > MAX_MENTIONS };
   }
 
   /**
@@ -406,9 +426,9 @@ export class PrivacyService {
    * older backups still hold them until they age out.
    */
   async erase(s: ActiveSession, id: string): Promise<ErasureResult> {
-    const { keys, mentions } = await this.run(s, async (client) => {
+    const { keys, mentions, moreMentions } = await this.run(s, async (client) => {
       const contact = await this.contact(client, id, true);
-      const { mentions } = await this.describe(client, contact);
+      const { mentions, moreMentions } = await this.describe(client, contact);
       const files = await client.query<{ key: string }>(
         `SELECT a.storage_key AS key FROM attachments a JOIN messages m ON m.id = a.message_id
          WHERE m.author_requester_id = $1`,
@@ -416,29 +436,46 @@ export class PrivacyService {
       );
       await client.query(
         `DELETE FROM notifications
-         WHERE ticket_id IN (SELECT id FROM work_items WHERE requester_id = $1)
-            OR position(lower($2) IN lower(title || ' ' || body)) > 0`,
-        [id, contact.email],
+         WHERE (title || ' ' || body) ~* $2
+            OR (kind = 'reply' AND ticket_id IN (
+                  SELECT work_item_id FROM messages WHERE author_requester_id = $1))`,
+        [id, namedPattern(contact)],
       );
       const messages = await client.query(
         'UPDATE messages SET body = $2, body_html = NULL WHERE author_requester_id = $1',
         [id, REMOVED_MESSAGE],
       );
-      // Waiting email to them alone is given up; what was sent no longer keeps their address,
-      // nor the copy of a reply that was addressed to them.
+      // History, the audit log, file names and the contact row itself (migration 0106), before
+      // their copies and contact places go, since it uses those to find their tickets.
+      await client.query('SELECT app_erase_requester($1, $2, $3, $4, $5)', [
+        id,
+        actorOf(s).actorUserId ?? null,
+        actorOf(s).realActorUserId ?? null,
+        messages.rowCount ?? 0,
+        files.rowCount ?? 0,
+      ]);
+      // What was sent no longer keeps their address, nor a reply that was addressed to them.
+      // A reply still waiting goes to the people copied in instead; with none it is given up.
       await client.query(
-        `UPDATE mail_outbox SET
-           to_addresses = ARRAY(SELECT a FROM unnest(to_addresses) a WHERE lower(a) <> lower($1)),
-           cc_addresses = ARRAY(SELECT a FROM unnest(cc_addresses) a WHERE lower(a) <> lower($1)),
-           body = CASE WHEN lower($1) = ANY (SELECT lower(a) FROM unnest(to_addresses) a)
-                       THEN '' ELSE body END,
-           body_html = CASE WHEN lower($1) = ANY (SELECT lower(a) FROM unnest(to_addresses) a)
-                            THEN NULL ELSE body_html END,
-           failed_at = CASE WHEN sent_at IS NULL AND failed_at IS NULL
-                             AND NOT EXISTS (SELECT 1 FROM unnest(to_addresses) a
-                                             WHERE lower(a) <> lower($1))
-                            THEN now() ELSE failed_at END
-         WHERE lower($1) = ANY (SELECT lower(a) FROM unnest(to_addresses || cc_addresses) a)`,
+        `WITH o AS (
+           SELECT id, sent_at IS NULL AND failed_at IS NULL AS waiting,
+                  lower($1) = ANY (SELECT lower(a) FROM unnest(to_addresses) a) AS theirs,
+                  ARRAY(SELECT a FROM unnest(to_addresses) a WHERE lower(a) <> lower($1)) AS t,
+                  ARRAY(SELECT a FROM unnest(cc_addresses) a WHERE lower(a) <> lower($1)) AS c
+           FROM mail_outbox
+           WHERE lower($1) = ANY (SELECT lower(a) FROM unnest(to_addresses || cc_addresses) a)
+         )
+         UPDATE mail_outbox m SET
+           to_addresses = CASE WHEN o.waiting AND cardinality(o.t) = 0 THEN o.c ELSE o.t END,
+           cc_addresses = CASE WHEN o.waiting AND cardinality(o.t) = 0 THEN '{}' ELSE o.c END,
+           body = CASE WHEN o.theirs AND NOT (o.waiting AND cardinality(o.c) > 0)
+                       THEN '' ELSE m.body END,
+           body_html = CASE WHEN o.theirs AND NOT (o.waiting AND cardinality(o.c) > 0)
+                            THEN NULL ELSE m.body_html END,
+           failed_at = CASE WHEN o.waiting AND cardinality(o.t) + cardinality(o.c) = 0
+                            THEN now() ELSE m.failed_at END,
+           last_error = NULL
+         FROM o WHERE o.id = m.id`,
         [contact.email],
       );
       await client.query('DELETE FROM ticket_cc WHERE email = $1', [contact.email]);
@@ -451,16 +488,7 @@ export class PrivacyService {
       await client.query('UPDATE mail_messages SET from_address = NULL WHERE from_address = $1', [
         contact.email,
       ]);
-      // History, the audit log, file names and the contact row itself (migration 0106).
-      await client.query('SELECT app_erase_requester($1)', [id]);
-      await recordAudit(client, s.organisationId, {
-        action: 'contact.erased',
-        ...actorOf(s),
-        targetType: 'contact',
-        targetId: id,
-        details: { messagesRemoved: messages.rowCount ?? 0, filesRemoved: files.rowCount ?? 0 },
-      });
-      return { keys: files.rows.map((r) => r.key), mentions };
+      return { keys: files.rows.map((r) => r.key), mentions, moreMentions };
     });
     // Only once the database change is certain.
     let filesLeft = 0;
@@ -472,6 +500,6 @@ export class PrivacyService {
         this.logger.error(`Could not delete the stored file ${key}: ${String(error)}`);
       }
     }
-    return { mentions, filesLeft };
+    return { mentions, moreMentions, filesLeft };
   }
 }

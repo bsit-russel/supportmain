@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import type { CompanyDetail, ErasurePreview, ErasureResult } from '@supportmain/shared';
+import type { CompanyDetail, ErasurePreview, ErasureResult, TicketView } from '@supportmain/shared';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../app.module';
@@ -287,6 +287,40 @@ describe.skipIf(!testDatabaseUrl)('personal data export and deletion', () => {
     expect((await send('admin', 'GET', `/tickets/${c.ticket.reference}`)).status).toBe(200);
   });
 
+  it('clears names from their subject history, and never reuses or mails the placeholder', async () => {
+    const c = await contactWithTicket('Renameco', 'flo@rename.example', 'Flo Wing');
+    const kept = await contactWithTicket('Keepco', 'kim@keep.example', 'Kim Keep');
+    await ok(
+      await send('admin', 'PATCH', `/tickets/${c.ticket.reference}`, { subject: 'Printer' }),
+    );
+    await db.pool.query(
+      'INSERT INTO ticket_cc (organisation_id, work_item_id, email) VALUES ($1, $2, $3)',
+      [ORG, kept.ticket.id, 'flo@rename.example'],
+    );
+    await setPassword('admin', 'correct horse battery');
+    await ok(
+      await send('admin', 'POST', `/privacy/contacts/${c.id}/erasure`, {
+        password: 'correct horse battery',
+      }),
+    );
+    const history = await one<{ text: string }>(
+      `SELECT string_agg(concat(from_value, to_value), ' ') AS text FROM work_item_events
+       WHERE work_item_id = $1`,
+      [c.ticket.id],
+    );
+    expect(history.text).toContain('Printer for Former contact');
+    expect(history.text).not.toContain('Flo Wing');
+    expect(
+      await one('SELECT 1 FROM ticket_cc WHERE work_item_id = $1', [kept.ticket.id]),
+    ).toBeUndefined();
+    const view = await ok<TicketView>(await send('admin', 'GET', `/tickets/${c.ticket.reference}`));
+    expect(view.requester).toMatchObject({ displayName: 'Former contact', email: '' });
+    const reuse = await send('lerato', 'POST', `/customers/${c.companyId}/contacts`, {
+      email: `deleted-${c.id}@deleted.invalid`,
+    });
+    expect(reuse.status).toBe(400);
+  });
+
   it('keeps the logs append-only for everything else', async () => {
     await expect(
       withOrganisation(db.appPool, ORG, (client) =>
@@ -304,7 +338,7 @@ describe.skipIf(!testDatabaseUrl)('personal data export and deletion', () => {
     );
     await expect(
       withOrganisation(db.appPool, other, (client) =>
-        client.query('SELECT app_erase_requester($1)', [c.id]),
+        client.query('SELECT app_erase_requester($1, NULL, NULL, 0, 0)', [c.id]),
       ),
     ).rejects.toThrow(/No such contact/);
   });
