@@ -27,11 +27,27 @@ export async function runMigrations(adminUrl: string, appPassword?: string): Pro
     const client = new Client({ connectionString: adminUrl });
     await client.connect();
     try {
-      await client.query(
-        `ALTER ROLE ${APP_ROLE} WITH LOGIN PASSWORD ${client.escapeLiteral(appPassword)}`,
-      );
+      await allowLogin(client, appPassword);
     } finally {
       await client.end();
+    }
+  }
+}
+
+/**
+ * A role belongs to the whole database server, so two migrations running at once can change it at
+ * the same moment, and Postgres refuses one of them. That one tries again.
+ */
+export async function allowLogin(client: Client, appPassword: string): Promise<void> {
+  const sql = `ALTER ROLE ${APP_ROLE} WITH LOGIN PASSWORD ${client.escapeLiteral(appPassword)}`;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await client.query(sql);
+      return;
+    } catch (error) {
+      const clash = error instanceof Error && error.message === 'tuple concurrently updated';
+      if (!clash || attempt === 20) throw error;
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * attempt * 50));
     }
   }
 }
