@@ -6,14 +6,15 @@ import type {
   TicketView,
   TimeCheckResult,
   TimeEntryRequest,
+  TicketPage,
 } from '@supportmain/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Lock, Paperclip } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FormError } from '@/components/auth-layout';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { api } from '@/lib/api';
+import { api, inBackground } from '@/lib/api';
 import { fillPlaceholders } from '@/lib/canned';
 import { CannedResponses } from '@/pages/canned/page';
 import { emailSubject } from '@/lib/email-subject';
@@ -214,19 +215,67 @@ function Message({ ticket, message }: { ticket: TicketView; message: MessageView
  * wide screen they sit side by side like a mail program: messages on the left, the new reply
  * on the right. On a narrower one the reply box comes first.
  */
+/** Tells the server what has been seen, and takes the bold off the ticket in the lists. */
+function useMarkRead(ticket: TicketView, messages: MessageView[] | undefined) {
+  const queryClient = useQueryClient();
+  // The server sends them oldest first.
+  const newest = messages?.at(-1)?.id;
+  useEffect(() => {
+    if (!newest) return;
+    // Only the list queries: a ticket's own queries have its reference as the second part.
+    const lists = {
+      queryKey: ['tickets'],
+      predicate: (q: { queryKey: readonly unknown[] }) => typeof q.queryKey[1] === 'object',
+    };
+    const send = () => {
+      // In a hidden tab nobody has seen it yet.
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', send);
+      // It can follow a live update, so it must not count as activity for the idle sign-out.
+      void inBackground(async () => {
+        await api(`/tickets/${ticket.reference}/read`, {
+          method: 'POST',
+          body: JSON.stringify({ messageId: newest }),
+        });
+        // A list already on its way could bring the bold back.
+        await queryClient.cancelQueries(lists);
+        queryClient.setQueriesData<InfiniteData<TicketPage>>(
+          lists,
+          (data) =>
+            data && {
+              ...data,
+              pages: data.pages.map((p) => ({
+                ...p,
+                tickets: p.tickets.map((t) => (t.id === ticket.id ? { ...t, unread: false } : t)),
+              })),
+            },
+        );
+        await queryClient.invalidateQueries(lists);
+      });
+    };
+    document.addEventListener('visibilitychange', send);
+    send();
+    return () => document.removeEventListener('visibilitychange', send);
+  }, [newest, ticket.id, ticket.reference, queryClient]);
+}
+
 export function Conversation({
   ticket,
   readOnly = false,
+  markRead = true,
 }: {
   ticket: TicketView;
   /** Viewing another team's ticket: messages show, but there's no reply box. */
   readOnly?: boolean;
+  /** Off where the conversation shows without the person having chosen the ticket. */
+  markRead?: boolean;
 }) {
   const queryClient = useQueryClient();
   const messages = useQuery({
     queryKey: ['tickets', ticket.reference, 'messages'],
     queryFn: () => api<MessageView[]>(`/tickets/${ticket.reference}/messages`),
   });
+  useMarkRead(ticket, markRead ? messages.data : undefined);
   // A project ticket takes project notes only: no public reply, nothing is mailed.
   const project = ticket.kind === 'project';
   const [kind, setKind] = useState<'reply' | 'note'>(project ? 'note' : 'reply');

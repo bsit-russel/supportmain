@@ -438,6 +438,55 @@ describe.skipIf(!testDatabaseUrl)('ticket conversation', () => {
     expect((await send('sipho', 'POST', path, { note: 'Thabo is on leave' })).status).toBe(201);
   });
 
+  it('shows a ticket as unread until its newest message has been seen, per person', async () => {
+    const made = await ok<TicketView>(
+      await send('anika', 'POST', '/tickets', {
+        subject: 'Unread check',
+        requesterEmail: 'naledi@customer.co.za',
+        teamNodeId: nodes.get('Service Desk'),
+      }),
+    );
+    const unread = async (who: string) =>
+      (
+        await ok<{ tickets: TicketView[] }>(await send(who, 'GET', '/tickets?search=Unread+check'))
+      ).tickets.find((t) => t.id === made.id)!.unread;
+    const read = (who: string, messageId: string) =>
+      send(who, 'POST', `/tickets/${made.reference}/read`, { messageId });
+    expect(await unread('anika')).toBe(false);
+
+    const note = await ok<MessageView>(
+      await send('anika', 'POST', `/tickets/${made.reference}/messages`, {
+        kind: 'note',
+        body: 'First look.',
+      }),
+    );
+    // Your own message never counts; a colleague's does.
+    expect(await unread('anika')).toBe(false);
+    expect(await unread('johan')).toBe(true);
+    expect((await read('johan', note.id)).status).toBe(204);
+    expect(await unread('johan')).toBe(false);
+
+    await db.pool.query(
+      `INSERT INTO messages (organisation_id, work_item_id, kind, author_requester_id, body)
+       SELECT organisation_id, id, 'reply', requester_id, 'Still broken.'
+       FROM work_items WHERE id = $1`,
+      [made.id],
+    );
+    expect(await unread('anika')).toBe(true);
+    expect(await unread('johan')).toBe(true);
+    // Having seen only the older message leaves the newer one unread.
+    await read('johan', note.id);
+    expect(await unread('johan')).toBe(true);
+
+    const all = await ok<MessageView[]>(
+      await send('johan', 'GET', `/tickets/${made.reference}/messages`),
+    );
+    await read('johan', all.at(-1)!.id);
+    expect(await unread('johan')).toBe(false);
+    expect(await unread('anika')).toBe(true);
+    expect((await read('johan', 'not-an-id')).status).toBe(400);
+  });
+
   it('never lets the app delete conversation history', async () => {
     await withOrganisation(db.appPool, ORG, async (client) => {
       await expect(client.query('DELETE FROM messages')).rejects.toThrow(/permission denied/);

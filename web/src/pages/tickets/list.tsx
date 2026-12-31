@@ -56,6 +56,7 @@ import { NewTaskButton } from './tasks';
 import { UpcomingPanel } from './upcoming';
 import { ViewMenu } from './view-menu';
 import { AttachmentFlag } from '@/components/attachment-flag';
+import { UNREAD_NUMBER, UnreadNote } from '@/components/unread-note';
 import { referenceLabel } from '@/lib/reference';
 
 interface View {
@@ -163,7 +164,10 @@ function TicketRow({
             e.preventDefault();
             open();
           }}
-          className="font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+          className={cn(
+            'font-mono text-xs hover:text-foreground hover:underline',
+            ticket.unread ? UNREAD_NUMBER : 'text-muted-foreground',
+          )}
         >
           {referenceLabel(ticket.reference)}
         </a>
@@ -172,7 +176,10 @@ function TicketRow({
         {dense ? (
           // Compact: one line, the name and company sit to the right of the title.
           <span className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 shrink truncate font-medium">{ticket.subject}</span>
+            <span className={cn('min-w-0 shrink truncate', ticket.unread && 'font-bold')}>
+              {ticket.subject}
+              {ticket.unread && <UnreadNote />}
+            </span>
             <span className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground">
               {ticket.requester?.vip && <VipStar className="mr-1 size-3" />}
               {requester}
@@ -181,7 +188,10 @@ function TicketRow({
           </span>
         ) : (
           <span className="min-w-0">
-            <span className="block truncate font-medium">{ticket.subject}</span>
+            <span className={cn('block truncate', ticket.unread && 'font-bold')}>
+              {ticket.subject}
+              {ticket.unread && <UnreadNote />}
+            </span>
             <span className="block truncate text-xs text-muted-foreground">
               {ticket.requester?.vip && <VipStar className="mr-1 size-3" />}
               {requester}

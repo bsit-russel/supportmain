@@ -33,6 +33,7 @@ import { AttachmentFlag } from '@/components/attachment-flag';
 import { referenceLabel } from '@/lib/reference';
 import { formatMinutes } from '@/lib/time';
 import { KindBadge } from '@/components/kind-badge';
+import { UNREAD_NUMBER, UnreadNote } from '@/components/unread-note';
 import { PriorityText } from '@/components/priority-text';
 import { ProgressBar } from '@/components/progress-bar';
 import {
@@ -282,14 +283,20 @@ export function CardList({ tickets, labels, selected, onToggle, row, editable }:
                       e.preventDefault();
                       navigate(`/tickets/${t.reference}`);
                     }}
-                    className="font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+                    className={cn(
+                      'font-mono text-xs hover:text-foreground hover:underline',
+                      t.unread ? UNREAD_NUMBER : 'text-muted-foreground',
+                    )}
                   >
                     {referenceLabel(t.reference)}
                   </a>
                   <AttachmentFlag count={t.attachmentCount} className="ml-1.5" />
                   <PeekButton ticket={t} className="ml-1" />
                   <KindBadge kind={t.kind} className="ml-2" />
-                  <span className="block font-medium break-words">{t.subject}</span>
+                  <span className={cn('block break-words', t.unread && 'font-bold')}>
+                    {t.subject}
+                    {t.unread && <UnreadNote />}
+                  </span>
                   {t.progress && t.progress.total > 0 && (
                     <span className="my-1 flex items-center gap-2 text-xs text-muted-foreground">
                       <ProgressBar
@@ -342,7 +349,12 @@ function cell(t: TicketView, c: TicketColumn, labels: Map<string, string>) {
         </>
       );
     case 'subject':
-      return <span className="font-medium">{t.subject}</span>;
+      return (
+        <span className={cn(t.unread && 'font-bold')}>
+          {t.subject}
+          {t.unread && <UnreadNote />}
+        </span>
+      );
     case 'reference':
       return (
         <>
@@ -352,7 +364,7 @@ function cell(t: TicketView, c: TicketColumn, labels: Map<string, string>) {
               e.preventDefault();
               navigate(`/tickets/${t.reference}`);
             }}
-            className="font-mono text-xs hover:underline"
+            className={cn('font-mono text-xs hover:underline', t.unread && UNREAD_NUMBER)}
           >
             {referenceLabel(t.reference)}
           </a>
@@ -749,6 +761,13 @@ export function InboxLayout({
   onPick,
 }: LayoutProps & { onPick: (index: number) => void }) {
   const current = tickets[Math.min(Math.max(row, 0), tickets.length - 1)];
+  // The ticket the person chose by click or key, by ID: rows move as tickets arrive and leave.
+  const [picked, setPicked] = useState<string>();
+  const [seenRow, setSeenRow] = useState(row);
+  if (row !== seenRow) {
+    setSeenRow(row);
+    setPicked(row >= 0 ? current?.id : undefined);
+  }
   // The full ticket through its own address, as on the ticket page, so that opening it here is
   // recorded as a view (ticket.viewed) before its conversation is shown.
   const full = useQuery({
@@ -779,7 +798,10 @@ export function InboxLayout({
             />
             <button
               type="button"
-              onClick={() => onPick(i)}
+              onClick={() => {
+                setPicked(t.id);
+                onPick(i);
+              }}
               className="grid min-w-0 flex-1 gap-0.5 py-2.5 pr-2 text-left text-sm"
             >
               <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -789,7 +811,10 @@ export function InboxLayout({
                 </span>
                 <span title={t.updatedAt}>{updatedAgo(timeAgo(t.updatedAt))}</span>
               </span>
-              <span className="truncate font-medium">{t.subject}</span>
+              <span className={cn('truncate', t.unread && 'font-bold')}>
+                {t.subject}
+                {t.unread && <UnreadNote />}
+              </span>
               <span className="flex items-center gap-2 text-xs">
                 <Badge className={STATUS_STYLES[t.status]}>{STATUS_LABELS[t.status]}</Badge>
                 <PriorityText ticket={t} />
@@ -840,7 +865,13 @@ export function InboxLayout({
           </div>
           <FormError error={full.error} />
           {full.data?.id === current.id && (
-            <Conversation key={current.id} ticket={full.data} readOnly={!editable(full.data)} />
+            <Conversation
+              key={current.id}
+              ticket={full.data}
+              readOnly={!editable(full.data)}
+              // A ticket that shows by itself, or slides into the chosen row, stays unread.
+              markRead={picked === current.id}
+            />
           )}
         </section>
       )}

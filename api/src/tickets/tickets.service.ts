@@ -417,6 +417,36 @@ function slaView(row: Row): TicketView['sla'] {
   };
 }
 
+/**
+ * Marks the tickets with something the person hasn't seen: a customer's message, or a
+ * colleague's reply or note.
+ */
+async function attachUnread(
+  client: PoolClient,
+  access: Access,
+  userId: string,
+  tickets: TicketView[],
+) {
+  if (!tickets.length) return;
+  const params: unknown[] = [userId, tickets.map((t) => t.id)];
+  // Only on tickets they may open: others could never be read, and shouldn't show activity.
+  const open = visibility(access, userId, params, 'open');
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT DISTINCT m.work_item_id AS id
+     FROM messages m
+     JOIN work_items w ON w.id = m.work_item_id
+     JOIN tickets t ON t.work_item_id = w.id
+     LEFT JOIN ticket_reads tr ON tr.work_item_id = m.work_item_id AND tr.user_id = $1
+     WHERE m.work_item_id = ANY($2) AND m.counts_unread
+       AND m.author_user_id IS DISTINCT FROM $1
+       AND (tr.seen_at IS NULL OR m.created_at > tr.seen_at)
+       AND ${open}`,
+    params,
+  );
+  const unread = new Set(rows.map((r) => r.id));
+  for (const t of tickets) t.unread = unread.has(t.id);
+}
+
 function toView(row: Row): TicketView {
   return {
     id: row.id,
@@ -794,10 +824,27 @@ export class TicketsService implements OnModuleInit {
       );
       const tickets = rows.slice(0, PAGE_SIZE).map(toView);
       await attachTimeLeft(client, tickets);
+      await attachUnread(client, access, s.userId, tickets);
       return {
         tickets,
         next: rows.length > PAGE_SIZE ? String(offset + PAGE_SIZE) : null,
       };
+    });
+  }
+
+  /** Notes that the person has been shown the conversation up to this message. */
+  markRead(s: ActiveSession, access: Access, ticket: string, messageId: string): Promise<void> {
+    return this.run(s, async (client) => {
+      const id = await this.resolve(client, s, access, ticket);
+      // The message's own time, so one that arrives meanwhile stays unread.
+      await client.query(
+        `INSERT INTO ticket_reads (organisation_id, work_item_id, user_id, seen_at)
+         SELECT m.organisation_id, m.work_item_id, $3, m.created_at
+         FROM messages m WHERE m.id = $1 AND m.work_item_id = $2
+         ON CONFLICT (work_item_id, user_id)
+         DO UPDATE SET seen_at = GREATEST(ticket_reads.seen_at, EXCLUDED.seen_at)`,
+        [messageId, id, s.userId],
+      );
     });
   }
 
