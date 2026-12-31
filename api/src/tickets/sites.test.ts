@@ -241,7 +241,7 @@ describe.skipIf(!testDatabaseUrl)('ticket sites and on-site visits', () => {
       await send('anika', 'POST', `/tickets/${t.reference}/assign`, { schedule: { start, end } }),
     );
     expect([booked.scheduleOnSite, booked.scheduleRemindMinutes]).toEqual([false, 15]);
-    let item = (await calendar()).items.find((i) => i.reference === t.reference);
+    let item = (await calendar()).items.find((i) => i.reference === t.reference && i.why !== 'due');
     expect(item?.visit).toBeNull();
 
     booked = await ok<TicketView>(
@@ -250,7 +250,7 @@ describe.skipIf(!testDatabaseUrl)('ticket sites and on-site visits', () => {
       }),
     );
     expect([booked.scheduleOnSite, booked.scheduleRemindMinutes]).toEqual([true, 60]);
-    item = (await calendar()).items.find((i) => i.reference === t.reference);
+    item = (await calendar()).items.find((i) => i.reference === t.reference && i.why !== 'due');
     expect(item?.visit).toEqual({ site: 'Plant', address: 'Plant street 1' });
     expect(item?.kind).toBe('site_visit');
 
@@ -268,7 +268,10 @@ describe.skipIf(!testDatabaseUrl)('ticket sites and on-site visits', () => {
         schedule: { start, end, onSite: true },
       }),
     );
-    expect((await calendar()).items.find((i) => i.reference === plain.reference)?.visit).toBeNull();
+    expect(
+      (await calendar()).items.find((i) => i.reference === plain.reference && i.why !== 'due')
+        ?.visit,
+    ).toBeNull();
 
     // Clearing the booking clears both.
     const cleared = await ok<TicketView>(

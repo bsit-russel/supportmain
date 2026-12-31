@@ -1110,7 +1110,8 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
       }>(
         `SELECT r.email::text AS email, t.channel::text AS channel, r.company_id
          FROM work_items w JOIN tickets t ON t.work_item_id = w.id
-         JOIN requesters r ON r.id = w.requester_id WHERE w.id = $1`,
+         JOIN requesters r ON r.id = w.requester_id AND r.erased_at IS NULL
+         WHERE w.id = $1`,
         [id],
       );
       const who = rows[0];
@@ -1170,7 +1171,8 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
         `SELECT r.id AS requester_id, r.email::text AS email, r.company_id,
                 t.channel::text AS channel, t.kind::text AS kind
          FROM work_items w JOIN tickets t ON t.work_item_id = w.id
-         LEFT JOIN requesters r ON r.id = w.requester_id WHERE w.id = $1`,
+         LEFT JOIN requesters r ON r.id = w.requester_id AND r.erased_at IS NULL
+         WHERE w.id = $1`,
         [id],
       );
       const who = rows[0];
@@ -1227,7 +1229,8 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
         company_id: string | null;
       }>(
         `SELECT r.id AS requester_id, r.email::text AS email, r.company_id
-         FROM work_items w LEFT JOIN requesters r ON r.id = w.requester_id WHERE w.id = $1`,
+         FROM work_items w LEFT JOIN requesters r ON r.id = w.requester_id AND r.erased_at IS NULL
+         WHERE w.id = $1`,
         [id],
       );
       const who = rows[0];

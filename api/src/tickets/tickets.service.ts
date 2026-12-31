@@ -462,7 +462,8 @@ function toView(row: Row): TicketView {
       row.channel === 'email' &&
       row.kind === 'service' &&
       row.requester_id !== null &&
-      row.requester_company_id === null,
+      row.requester_company_id === null &&
+      !row.requester_email?.endsWith('@deleted.invalid'),
     progress: row.plan_total === null ? null : { done: row.plan_done ?? 0, total: row.plan_total },
     timeSpentMinutes: row.time_minutes,
     attachmentCount: row.attachment_count,
@@ -745,7 +746,7 @@ export class TicketsService implements OnModuleInit {
     if (f.vip) where.push('rq.vip');
     if (f.unknownSender) {
       where.push(
-        "t.channel = 'email' AND t.kind = 'service' AND rq.id IS NOT NULL AND rq.company_id IS NULL",
+        "t.channel = 'email' AND t.kind = 'service' AND rq.id IS NOT NULL AND rq.company_id IS NULL AND rq.erased_at IS NULL",
       );
     }
     if (f.type) where.push(`t.type_id = ${param(f.type)}`);

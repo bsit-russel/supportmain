@@ -24,6 +24,7 @@ import { RealtimeModule } from './realtime/realtime.module';
 import { RuntimeSettingsModule } from './runtime-settings/runtime-settings';
 import { SetupModule } from './setup/setup.module';
 import { MailModule } from './mail/mail.module';
+import { PrivacyModule } from './privacy/privacy.module';
 import { ScanModule } from './scan/scan.module';
 import { SlaModule } from './sla/sla.module';
 import { UpdatesModule } from './updates/updates.module';
@@ -51,6 +52,7 @@ import { TimesheetsModule } from './timesheets/timesheets.module';
     ReportsModule,
     FinanceModule,
     CustomersModule,
+    PrivacyModule,
     PersonalTasksModule,
     CalendarModule,
     SlaModule,

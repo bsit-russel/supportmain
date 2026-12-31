@@ -6,7 +6,7 @@ export interface AuditEvent {
   action: AuditAction;
   actorUserId?: string | null;
   realActorUserId?: string | null;
-  targetType?: 'user' | 'node' | 'session' | 'organisation' | 'ticket';
+  targetType?: 'user' | 'node' | 'session' | 'organisation' | 'ticket' | 'contact';
   targetId?: string | null;
   details?: Record<string, unknown>;
   meta?: SessionMeta;

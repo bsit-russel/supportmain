@@ -4,11 +4,11 @@ by [Byte Size IT](https://byte-size.co.za)
 
 A self-hostable helpdesk: tickets, email-to-ticket, an agent workspace, a kanban board, recurring tasks with checklists, SLA timers, timekeeping for billing, a customer portal and a knowledge base. Built for one organisation first, with a data model ready for multi-tenant use. Released under the MIT licence.
 
-Status: preparing the first release (0.1.0). See the [changelog](CHANGELOG.md).
+See the [changelog](CHANGELOG.md) for what each release added.
 
-## Coming next
+## Personal data (POPIA and similar laws)
 
-- Tools to export and delete a person's data (POPIA and similar laws), planned for 0.1.1. There is no built-in way to do this yet, so such requests have to be handled by hand.
+Super admins can export or delete a customer contact's data from the customer's page (Personal data), and export a staff member's data from Admin, People. Deleting a contact does not remove the original emails from the support mailbox, text your own team wrote about them (the screen lists where), or copies in older backups.
 
 ## Layout
 

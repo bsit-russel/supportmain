@@ -4,6 +4,11 @@ What changed in each release, newest first. Settings, Admin, Updates shows the e
 the installed version. Write one bullet per change. A bullet that starts with `Action:` is something
 the admin must do after updating (a recalculation, a setting to check) and is shown apart.
 
+## 0.1.1 - 2026-12-31
+
+- Personal data tools for POPIA and similar laws, for super admins. A customer contact's data can be exported as a ZIP or deleted: their name, email address, phone number, messages and files go, while tickets, your team's replies, time and billing stay under "Former contact". Staff data can be exported too.
+- The first-run setup screen shows the command for the setup code in its own box with a copy button.
+
 ## 0.1.0 - 2026-12-27
 
 - First tagged release of SupportMain, a self-hosted helpdesk for South African IT support teams.

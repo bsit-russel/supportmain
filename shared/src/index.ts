@@ -322,7 +322,10 @@ export type AuditAction =
   | 'company_domain.added'
   | 'company_domain.removed'
   | 'contact.created'
-  | 'contact.updated';
+  | 'contact.updated'
+  | 'contact.exported'
+  | 'contact.erased'
+  | 'user.exported';
 
 /** The groups the audit log can be filtered by. */
 export type AuditGroup =
@@ -1993,4 +1996,32 @@ export interface BackupsView {
   settings: BackupSettingsView;
   runs: BackupRunView[];
   files: BackupFileView[];
+}
+
+/** A place that still names a contact in text someone else wrote, for a person to check. */
+export interface PrivacyMention {
+  /** A ticket or task reference; null for notes on a customer or site. */
+  reference: string | null;
+  title: string;
+  where: string;
+}
+
+/** What deleting a contact's personal data would remove, shown before confirming. */
+export interface ErasurePreview {
+  email: string;
+  displayName: string | null;
+  tickets: number;
+  messages: number;
+  files: number;
+  /** Sites where they are the only contact. */
+  onlyContactFor: string[];
+  /** Their address is on the blocked senders list, where it stays. */
+  blocked: boolean;
+  mentions: PrivacyMention[];
+}
+
+export interface ErasureResult {
+  mentions: PrivacyMention[];
+  /** Files that could not be removed from disk (their names are already gone). */
+  filesLeft: number;
 }

@@ -155,7 +155,7 @@ export async function queueReplyEmail(
     `SELECT w.subject, w.status::text AS status, t.kind::text AS kind, r.email,
             (SELECT body FROM messages WHERE id = $2) AS body
      FROM work_items w JOIN tickets t ON t.work_item_id = w.id
-     LEFT JOIN requesters r ON r.id = w.requester_id
+     LEFT JOIN requesters r ON r.id = w.requester_id AND r.erased_at IS NULL
      WHERE w.id = $1`,
     [input.workItemId, input.messageId],
   );
@@ -234,7 +234,7 @@ export async function resolvedNoteFor(
     email: string | null;
   }>(
     `SELECT w.subject, r.display_name AS name, r.email::text AS email
-     FROM work_items w LEFT JOIN requesters r ON r.id = w.requester_id WHERE w.id = $1`,
+     FROM work_items w LEFT JOIN requesters r ON r.id = w.requester_id AND r.erased_at IS NULL WHERE w.id = $1`,
     [workItemId],
   );
   const t = rows[0];
@@ -270,7 +270,7 @@ export async function queueNoResponseNote(
   }>(
     `SELECT w.subject, t.kind::text AS kind, r.display_name AS name, r.email::text AS email
      FROM work_items w JOIN tickets t ON t.work_item_id = w.id
-     LEFT JOIN requesters r ON r.id = w.requester_id WHERE w.id = $1`,
+     LEFT JOIN requesters r ON r.id = w.requester_id AND r.erased_at IS NULL WHERE w.id = $1`,
     [input.workItemId],
   );
   const t = rows[0];

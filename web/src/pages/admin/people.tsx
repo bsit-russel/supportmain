@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { FormError } from '@/components/auth-layout';
 import { Button } from '@/components/ui/button';
 import { IdentityConfirm } from './identity-confirm';
+import { ExportData } from '@/components/export-data';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -476,6 +477,16 @@ function ManageDialog({
               {person.globalAdmin ? 'Remove super admin' : 'Make super admin'}
             </Button>
           </div>
+        </div>
+      )}
+
+      {globalAdmin && (
+        <div className="grid gap-2 border-t pt-2.5">
+          <h3 className="text-sm font-medium">Personal data</h3>
+          <p className="text-xs text-muted-foreground">
+            Everything held about them, as a ZIP you can send to them.
+          </p>
+          <ExportData path={`people/${person.id}`} />
         </div>
       )}
 
