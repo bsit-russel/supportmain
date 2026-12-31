@@ -27,11 +27,11 @@ const ticket = {
   cc: [],
 } as unknown as TicketView;
 
-const message = (bodyHtml: string | null): MessageView =>
+const message = (bodyHtml: string | null, known = true): MessageView =>
   ({
     id: 'm1',
     kind: 'reply',
-    author: { type: 'requester', id: 'r1', displayName: 'Pat', email: 'pat@customer.test' },
+    author: { type: 'requester', id: 'r1', displayName: 'Pat', email: 'pat@customer.test', known },
     body: 'Hello plain',
     bodyHtml,
     isResolution: false,
@@ -82,8 +82,9 @@ describe('customer email in the conversation', () => {
     expect(screen.queryByText(/Show pictures from the web/)).toBeNull();
   });
 
-  it('asks before loading pictures from the web for an unknown sender', async () => {
-    show([message('<p>Hi</p><img src="https://tracker.example.com/p.gif">')], true);
+  it('asks before loading pictures from the web for a sender who is not a customer contact', async () => {
+    // Even on a known customer's ticket: it is the writer that counts.
+    show([message('<p>Hi</p><img src="https://tracker.example.com/p.gif">', false)]);
     const frame = (await screen.findByTitle('Email from Pat')) as HTMLIFrameElement;
     expect(frame.getAttribute('srcdoc')).not.toContain('https: http:');
     fireEvent.click(screen.getByText(/Show pictures from the web/));

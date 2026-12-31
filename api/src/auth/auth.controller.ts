@@ -337,7 +337,11 @@ export class AuthController {
   @Post('mfa/setup/confirm')
   @HttpCode(200)
   async mfaSetupConfirm(@Req() req: Request, @Body() body: unknown): Promise<MfaRecoveryCodes> {
-    const result = await this.mfa.confirmSetup(await this.pendingSession(req), parseCode(body));
+    const result = await this.mfa.confirmSetup(
+      await this.pendingSession(req),
+      parseCode(body),
+      req.ip,
+    );
     return { recoveryCodes: unwrapMfa(result).recoveryCodes };
   }
 
@@ -349,7 +353,7 @@ export class AuthController {
     @Body() body: unknown,
   ): Promise<{ usedRecoveryCode: boolean; recoveryCodesLeft: number }> {
     const session = await this.pendingSession(req);
-    const ok = unwrapMfa(await this.mfa.verify(session, parseCode(body)));
+    const ok = unwrapMfa(await this.mfa.verify(session, parseCode(body), req.ip));
     return {
       usedRecoveryCode: ok.usedRecoveryCode,
       recoveryCodesLeft: await this.mfa.recoveryCodesLeft(session),

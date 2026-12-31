@@ -5,6 +5,7 @@ import {
   type MailboxConnector,
   type OutboundMail,
   type SentMail,
+  type SeenFilter,
 } from './connector';
 
 /** What the fake records for each email it was asked to send. */
@@ -57,15 +58,14 @@ export class FakeMailbox implements MailboxConnector {
     return this.failWith ? Promise.reject(this.failWith) : Promise.resolve();
   }
 
-  fetchNew(limit: number, since: Date): Promise<InboundMail[]> {
-    if (this.failWith) return Promise.reject(this.failWith);
+  async fetchNew(limit: number, since: Date, seen?: SeenFilter): Promise<InboundMail[]> {
+    if (this.failWith) throw this.failWith;
     // Like Microsoft's mailbox, mail that was already read is still listed.
-    return Promise.resolve(
-      this.inbox
-        .filter((m) => m.receivedAt >= since)
-        .sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime())
-        .slice(0, limit),
-    );
+    const listed = this.inbox
+      .filter((m) => m.receivedAt >= since)
+      .sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
+    const done = seen ? await seen(listed.map((m) => m.providerId)) : new Set<string>();
+    return listed.filter((m) => !done.has(m.providerId)).slice(0, limit);
   }
 
   markProcessed(providerId: string): Promise<void> {

@@ -21,6 +21,7 @@ import type { PgBoss } from 'pg-boss';
 import type { Access } from '../access/permissions';
 import { actorOf, recordAudit } from '../audit/audit';
 import { FORMER_STAFF } from '../audit/mask';
+import { clearAllFailures } from '../auth/lockout';
 import { resetMfa } from '../auth/mfa.service';
 import { verifyPassword } from '../auth/passwords';
 import { RESET_COOLDOWN_SECONDS } from '../auth/password-reset';
@@ -246,6 +247,7 @@ export class AdminService {
           : 'UPDATE users SET status = $2 WHERE id = $1',
         status === 'active' ? [userId] : [userId, status],
       );
+      if (status === 'active') await clearAllFailures(client, userId);
       if (status !== 'active') {
         await client.query(
           'UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
@@ -350,8 +352,8 @@ export class AdminService {
       this.boss,
       QUEUES.passwordResetEmail,
       s.organisationId,
-      { userId },
-      `password-reset:${userId}`,
+      { userId, byAdmin: true },
+      `password-reset-admin:${userId}`,
       RESET_COOLDOWN_SECONDS,
     );
   }
@@ -429,6 +431,7 @@ export class AdminService {
          WHERE id = $1`,
         [userId, FORMER_STAFF],
       );
+      await clearAllFailures(client, userId);
       await this.log(
         client,
         s,
@@ -871,6 +874,10 @@ export class AdminService {
   ): Promise<void> {
     return this.run(s.organisationId, async (client) => {
       await this.checkCanManageFromAbove(client, access, nodeId);
+      // The executive role carries rights (finance among them) that a manager may not hold.
+      if (role === 'executive' && !access.cLevel && !access.globalAdmin) {
+        throw new ForbiddenException('Only C-level or a super admin can give the executive role.');
+      }
       await this.status(client, userId);
       await this.checkUnassigned(client, userId, { nodeId, role });
       if (role === 'team_lead') {

@@ -10,7 +10,7 @@ import { withOrganisation } from '../db/tenant';
 import { sendOrganisationJobOnce } from '../jobs/jobs';
 import { JOB_QUEUE } from '../jobs/jobs.module';
 import { QUEUES } from '../jobs/queue';
-import { clearFailedAttempts, MINUTES_LEFT_SQL, recordFailedAttempt } from './lockout';
+import { clearFailedAttempts, lockMinutesLeft, recordFailedAttempt } from './lockout';
 import { RUNTIME_SETTINGS, type RuntimeSettings } from '../runtime-settings/runtime-settings';
 import { MicrosoftSignIn } from './microsoft';
 import {
@@ -96,12 +96,10 @@ export class AuthService {
         display_name: string;
         password_hash: string | null;
         status: string;
-        minutes_left: number | null;
         totp_enabled: boolean;
       }>(
         `SELECT id, email, display_name, password_hash, status,
-                totp_enabled_at IS NOT NULL AS totp_enabled,
-                ${MINUTES_LEFT_SQL} AS minutes_left
+                totp_enabled_at IS NOT NULL AS totp_enabled
          FROM users WHERE email = $1 FOR UPDATE`,
         [email.trim()],
       );
@@ -122,13 +120,19 @@ export class AuthService {
         await audit('sign_in.failed', { email: email.trim(), reason: 'unknown_email' });
         return invalid;
       }
-      if (user.minutes_left !== null) {
+      const minutesLeft = await lockMinutesLeft(client, user.id, meta.ipAddress);
+      if (minutesLeft !== null) {
         await audit('sign_in.locked');
-        return { status: 'locked', minutesLeft: user.minutes_left };
+        return { status: 'locked', minutesLeft };
       }
       if (!ok) {
         // Count the wrong password; at the limit, lock the account and start counting again.
-        const locked = await recordFailedAttempt(client, user.id, this.config.lockout);
+        const locked = await recordFailedAttempt(
+          client,
+          user.id,
+          this.config.lockout,
+          meta.ipAddress,
+        );
         await audit('sign_in.failed', {
           reason: user.password_hash ? 'wrong_password' : 'no_password',
           ...(locked ? { lockedNow: true } : {}),
@@ -148,7 +152,7 @@ export class AuthService {
       }
       // With an authenticator set up, the count of wrong tries is only cleared once the code is
       // right too; otherwise typing the password again would give endless guesses at the code.
-      if (!user.totp_enabled) await clearFailedAttempts(client, user.id);
+      if (!user.totp_enabled) await clearFailedAttempts(client, user.id, meta.ipAddress);
       await audit('sign_in.succeeded');
       const cookie = await createSession(
         client,

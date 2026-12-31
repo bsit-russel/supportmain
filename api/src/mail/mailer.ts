@@ -1,6 +1,7 @@
 import type { AppConfig } from '../config/config';
 import type { MailConnectorFactory } from './connector';
 import { GraphToken } from './graph-client';
+import { automaticHeaders } from './graph-connector';
 
 export interface EmailMessage {
   /** The mailbox to send as; left out, the server's MAIL_FROM_ADDRESS (if any) is used. */
@@ -64,6 +65,7 @@ export class GraphMailer implements Mailer {
               ? { contentType: 'HTML', content: message.html }
               : { contentType: 'Text', content: message.text },
             toRecipients: [{ emailAddress: { address: message.to } }],
+            internetMessageHeaders: automaticHeaders(),
           },
           saveToSentItems: true,
         }),
@@ -123,6 +125,7 @@ export class RuntimeMailer implements Mailer {
         subject: message.subject,
         text: message.text,
         html: message.html,
+        automatic: 'auto-generated',
         attachments: [],
       });
       return;

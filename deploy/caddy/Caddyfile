@@ -12,7 +12,7 @@
 # so no network address exists for anything else to reach.
 {
 	persist_config off
-	admin unix//run/caddy-admin/admin.sock|0666
+	admin unix//run/caddy-admin/admin.sock|0660
 }
 
 # The agent desk: the web app, with the API under /api

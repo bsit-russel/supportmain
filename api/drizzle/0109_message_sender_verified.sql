@@ -1,0 +1,2 @@
+ALTER TABLE "messages" ADD COLUMN "sender_verified" boolean;--> statement-breakpoint
+CREATE INDEX "mail_messages_provider_idx" ON "mail_messages" USING btree ("organisation_id","provider_id") WHERE direction = 'in';

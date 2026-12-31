@@ -198,6 +198,7 @@ describe.skipIf(!testDatabaseUrl)('required MFA', () => {
 
   it('locks the account after too many wrong codes, however often the password is typed', async () => {
     await db.pool.query('UPDATE users SET failed_sign_ins = 0 WHERE id = $1', [userId]);
+    await db.pool.query('DELETE FROM sign_in_failures');
     const statuses = [];
     let cookie = '';
     for (let i = 0; i < 3; i++) {
@@ -212,6 +213,7 @@ describe.skipIf(!testDatabaseUrl)('required MFA', () => {
     await db.pool.query('UPDATE users SET locked_until = NULL, failed_sign_ins = 0 WHERE id = $1', [
       userId,
     ]);
+    await db.pool.query('DELETE FROM sign_in_failures');
   });
 
   it('never asks a Microsoft sign-in for a SupportMain code, since Microsoft does the MFA', async () => {

@@ -984,6 +984,8 @@ export const messages = pgTable(
     body: text('body').notNull(),
     /** A customer email's HTML, cleaned (`sanitiseMailHtml`); null for typed messages and old mail. */
     bodyHtml: text('body_html'),
+    /** For a customer's email: whether the mail provider confirmed who sent it. */
+    senderVerified: boolean('sender_verified'),
     /** This reply is the resolution note: posting it set the ticket to Resolved and closed. */
     isResolution: boolean('is_resolution').notNull().default(false),
     /**
@@ -2040,6 +2042,9 @@ export const mailMessages = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
+    index('mail_messages_provider_idx')
+      .on(t.organisationId, t.providerId)
+      .where(sql`direction = 'in'`),
     unique('mail_messages_unique').on(t.organisationId, t.internetMessageId),
     check('mail_messages_direction', sql`${t.direction} IN ('in', 'out')`),
     check('mail_messages_kind', sql`${t.kind} IN ('message', 'auto_reply', 'closing', 'ignored')`),
@@ -2126,6 +2131,35 @@ export const mailImportAttempts = pgTable(
       name: 'mail_import_attempts_pk',
       columns: [t.organisationId, t.internetMessageId],
     }),
+  ],
+);
+
+/**
+ * Wrong passwords and codes for one person from one address, so guessing from there locks that
+ * address out without locking the person out everywhere.
+ */
+export const signInFailures = pgTable(
+  'sign_in_failures',
+  {
+    organisationId: uuid('organisation_id')
+      .notNull()
+      .references(() => organisations.id),
+    userId: uuid('user_id').notNull(),
+    address: text('address').notNull(),
+    failures: integer('failures').notNull(),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'sign_in_failures_pk',
+      columns: [t.organisationId, t.userId, t.address],
+    }),
+    foreignKey({
+      name: 'sign_in_failures_user_fk',
+      columns: [t.organisationId, t.userId],
+      foreignColumns: [users.organisationId, users.id],
+    }).onDelete('cascade'),
   ],
 );
 

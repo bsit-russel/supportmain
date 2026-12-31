@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { AuthService } from './auth.service';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { Pool } from 'pg';
@@ -324,13 +325,12 @@ describe.skipIf(!testDatabaseUrl)('email and password sign-in', () => {
     );
     expect(locked.headers.getSetCookie()).toEqual([]);
     const { rows } = await db.pool.query(
-      "SELECT locked_until > now() + interval '14 minutes' AS locked FROM users WHERE email = 'lock@example.com'",
+      `SELECT f.locked_until > now() + interval '14 minutes' AS locked FROM sign_in_failures f
+       JOIN users u ON u.id = f.user_id WHERE u.email = 'lock@example.com'`,
     );
-    expect(rows[0].locked).toBe(true);
+    expect(rows).toEqual([{ locked: true }]);
     // Once the lockout has passed, the right password works again and the count is cleared.
-    await db.pool.query(
-      "UPDATE users SET locked_until = now() - interval '1 second' WHERE email = 'lock@example.com'",
-    );
+    await db.pool.query("UPDATE sign_in_failures SET locked_until = now() - interval '1 second'");
     expect((await login('lock@example.com', password)).status).toBe(200);
     const after = await db.pool.query(
       "SELECT failed_sign_ins, locked_until FROM users WHERE email = 'lock@example.com'",
@@ -353,6 +353,25 @@ describe.skipIf(!testDatabaseUrl)('email and password sign-in', () => {
     );
     await Promise.all([1, 2, 3, 4].map(() => login('lock@example.com', 'wrong')));
     expect((await login('lock@example.com', password)).status).toBe(423);
+    await db.pool.query('DELETE FROM sign_in_failures');
+    await db.pool.query(
+      "UPDATE users SET failed_sign_ins = 0, locked_until = NULL WHERE email = 'lock@example.com'",
+    );
+  });
+
+  it('locks out only the address that guessed, until many addresses have', async () => {
+    const auth = app.get(AuthService);
+    const from = (ipAddress: string, pass: string) =>
+      auth.signIn('lock@example.com', pass, { ipAddress }).then((r) => r.status);
+    for (let i = 0; i < 3; i++) await from('203.0.113.1', 'wrong');
+    expect(await from('203.0.113.1', password)).toBe('locked');
+    expect(await from('203.0.113.2', password)).toBe('ok');
+    // Three at a time from six addresses reaches the account's own limit (6 × 3).
+    for (let a = 10; a < 16; a++) {
+      for (let i = 0; i < 3; i++) await from(`203.0.113.${a}`, 'wrong');
+    }
+    expect(await from('203.0.113.99', password)).toBe('locked');
+    await db.pool.query('DELETE FROM sign_in_failures');
     await db.pool.query(
       "UPDATE users SET failed_sign_ins = 0, locked_until = NULL WHERE email = 'lock@example.com'",
     );

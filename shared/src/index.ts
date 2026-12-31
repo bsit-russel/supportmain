@@ -703,7 +703,14 @@ export interface MessageView {
   kind: 'reply' | 'note';
   author:
     | { type: 'agent'; id: string; displayName: string }
-    | { type: 'requester'; id: string; displayName: string | null; email: string };
+    | {
+        type: 'requester';
+        id: string;
+        displayName: string | null;
+        email: string;
+        /** A contact of a customer: their email's pictures from the web are shown. */
+        known?: boolean;
+      };
   body: string;
   /** A customer email's cleaned HTML, when it had one; null otherwise (show the body). */
   bodyHtml: string | null;

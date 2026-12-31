@@ -59,7 +59,7 @@ export function buildCaddyfile(site: SiteConfig): string {
       ? ''
       : '\theader Strict-Transport-Security "max-age=15552000"\n';
   return `{
-\tadmin unix//run/caddy-admin/admin.sock|0666
+\tadmin unix//run/caddy-admin/admin.sock|0660
 }
 
 ${site.desk} {

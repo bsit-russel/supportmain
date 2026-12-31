@@ -757,6 +757,20 @@
       "when": 1798736134572,
       "tag": "0107_mail_import_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1798746273124,
+      "tag": "0108_sign_in_failures",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1798747164152,
+      "tag": "0109_message_sender_verified",
+      "breakpoints": true
     }
   ]
 }

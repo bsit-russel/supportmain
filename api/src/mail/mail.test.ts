@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
-import { mailKey } from './inbound';
+import { mailKey, NEW_TICKETS_PER_SENDER_HOUR } from './inbound';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../app.module';
 import { createSession, SESSION_COOKIE } from '../auth/sessions';
@@ -865,6 +865,49 @@ describe.skipIf(!testDatabaseUrl)('email to ticket', () => {
       expect(await ticketCount()).toBe(before);
       expect(box.unread().map((m) => m.subject)).not.toContain('Poison');
       expect(await sql('SELECT 1 FROM mail_import_attempts')).toEqual([]);
+    });
+  });
+
+  describe('floods of mail', () => {
+    const count = async (from: string) =>
+      (
+        await sql<{ n: number }>(
+          `SELECT count(*)::int AS n FROM work_items w JOIN requesters r ON r.id = w.requester_id
+           WHERE r.email = $1`,
+          [from],
+        )
+      )[0]!.n;
+
+    it('reads past any number of emails that share one time', async () => {
+      const receivedAt = new Date(Date.now() + 1000);
+      const senders = Array.from({ length: 60 }, (_, i) => `burst${i}@flood.test`);
+      for (const [i, from] of senders.entries()) {
+        box.deliver({ from: { address: from, name: null }, subject: `Burst ${i}`, receivedAt });
+      }
+      await sweep();
+      await sweep();
+      const rows = await sql<{ n: number }>(
+        "SELECT count(*)::int AS n FROM work_items WHERE subject LIKE 'Burst %'",
+      );
+      expect(rows[0]!.n).toBe(60);
+    });
+
+    it('stops opening tickets for one sender at the hourly limit, and reads their mail', async () => {
+      const from = 'loop@flood.test';
+      for (let i = 0; i < NEW_TICKETS_PER_SENDER_HOUR + 2; i++) {
+        box.deliver({ from: { address: from, name: null }, subject: `Loop ${i}` });
+      }
+      await sweep();
+      expect(await count(from)).toBe(NEW_TICKETS_PER_SENDER_HOUR);
+      expect(box.unread().filter((m) => m.from.address === from)).toEqual([]);
+      const aside = await sql(
+        "SELECT 1 FROM mail_messages WHERE ignored_reason = 'ticket_limit' AND from_address = $1",
+        [from],
+      );
+      expect(aside).toHaveLength(2);
+      // Someone else still gets a ticket.
+      await receive('other@flood.test', 'Still working', 'Hello.');
+      expect(await count('other@flood.test')).toBe(1);
     });
   });
 

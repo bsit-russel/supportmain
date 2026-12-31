@@ -7,6 +7,7 @@ import {
   type MailConnectorFactory,
   type OutboundMail,
   type SentMail,
+  type SeenFilter,
 } from './connector';
 import { senderVerified } from './sender-auth';
 import {
@@ -241,7 +242,7 @@ export class GmailMailbox implements MailboxConnector {
     });
   }
 
-  async fetchNew(limit: number, since: Date): Promise<InboundMail[]> {
+  async fetchNew(limit: number, since: Date, seen?: SeenFilter): Promise<InboundMail[]> {
     this.assertSupportMailbox();
     // The search lists newest first. List every id since the start point (ids only, so it is
     // cheap), then work through the oldest ones, so a busy inbox is read in order and nothing
@@ -262,16 +263,22 @@ export class GmailMailbox implements MailboxConnector {
       for (const m of page.messages ?? []) ids.push(m.id);
       pageToken = page.nextPageToken;
     } while (pageToken && ids.length < 50_000);
-    const oldest = ids.reverse().slice(0, limit);
+    ids.reverse();
     const mails: InboundMail[] = [];
-    for (const id of oldest) {
-      const message = await this.google.json<GmailMessage>(
-        'GET',
-        `/users/me/messages/${encodeURIComponent(id)}`,
-        { query: { format: 'full' } },
-      );
-      const mail = await this.toMail(message);
-      if (mail.receivedAt >= since) mails.push(mail);
+    for (let at = 0; at < ids.length && mails.length < limit; at += 500) {
+      const batch = ids.slice(at, at + 500);
+      const done = seen ? await seen(batch) : new Set<string>();
+      for (const id of batch) {
+        if (mails.length >= limit) break;
+        if (done.has(id)) continue;
+        const message = await this.google.json<GmailMessage>(
+          'GET',
+          `/users/me/messages/${encodeURIComponent(id)}`,
+          { query: { format: 'full' } },
+        );
+        const mail = await this.toMail(message);
+        if (mail.receivedAt >= since) mails.push(mail);
+      }
     }
     return mails.sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
   }
@@ -444,6 +451,7 @@ export class GmailMailbox implements MailboxConnector {
       html: mail.html,
       attachments: mail.attachments,
       messageId,
+      automatic: mail.automatic,
       inReplyTo: parentId,
       references: parentId ? [...(original?.references ?? []), parentId] : [],
     });

@@ -196,7 +196,8 @@ function listsFor(node: TreeNodeView | null, data: TreeData, access: AccessSumma
     key: role,
     title: `${ROLE_LABELS[role]}s`,
     holders: data.holders(node.id, role),
-    editable: fromAbove,
+    // Only C-level and super admins give the executive role (the server checks it too).
+    editable: fromAbove && (role !== 'executive' || access.cLevel || access.globalAdmin),
     limit: role === 'team_lead' ? 1 : undefined,
     add: (id) => send('POST', `/tree/${node.id}/roles`, { userId: id, role }),
     remove: (id) => send('DELETE', `/tree/${node.id}/roles/${role}/${id}`),

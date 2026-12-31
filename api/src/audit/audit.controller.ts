@@ -9,7 +9,7 @@ import type { ActiveSession } from '../auth/sessions';
 import { DB_POOL } from '../db/db.module';
 import { withOrganisation } from '../db/tenant';
 import { actorOf, recordAudit } from './audit';
-import { deletedUsers, maskValue } from './mask';
+import { deletedUsers, hideRates, maskValue } from './mask';
 
 const PAGE_SIZE = 50;
 
@@ -228,6 +228,11 @@ export class AuditController {
         // Deleted people's email addresses stay masked in the details.
         entries: page
           .map(toEntry)
+          .map((entry) =>
+            access.can('customers.manage')
+              ? entry
+              : { ...entry, details: hideRates(entry.details) },
+          )
           .map((entry) =>
             deleted.has(entry.target?.id ?? '') || deleted.has(entry.actor?.id ?? '')
               ? { ...entry, details: maskValue(entry.details) }

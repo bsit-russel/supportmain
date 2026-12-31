@@ -63,8 +63,13 @@ export interface OutboundMail {
   html?: string;
   /** When set, the email is sent as a reply to this one, so mail apps thread it. */
   replyTo?: { providerId: string | null; internetMessageId: string };
+  /** Set on mail no person wrote, so other mail systems don't answer it. */
+  automatic?: 'auto-generated' | 'auto-replied';
   attachments: OutboundAttachment[];
 }
+
+/** Which of these mailbox ids have already been dealt with. */
+export type SeenFilter = (providerIds: string[]) => Promise<ReadonlySet<string>>;
 
 export interface SentMail {
   /** The Message-ID the email went out with, for threading the customer's answer. */
@@ -86,11 +91,12 @@ export interface MailboxConnector {
   /** Checks that the mailbox can be reached and read (used by Admin, Mail, Test connection). */
   check(): Promise<void>;
   /**
-   * Emails in the inbox received at or after `since`, oldest first, at most `limit`. Mail that
-   * was already dealt with may be offered again (the app recognises it); mail that arrived
-   * before `since` never is.
+   * Emails in the inbox received at or after `since`, oldest first, at most `limit`. Those
+   * `seen` names are passed over before the limit is counted, so any number of emails sharing
+   * one time can't keep the same ones filling every read. Mail that arrived before `since` is
+   * never offered.
    */
-  fetchNew(limit: number, since: Date): Promise<InboundMail[]>;
+  fetchNew(limit: number, since: Date, seen?: SeenFilter): Promise<InboundMail[]>;
   /** Marks an email as read in the mailbox once it has been dealt with. */
   markProcessed(providerId: string): Promise<void>;
   send(mail: OutboundMail): Promise<SentMail>;
